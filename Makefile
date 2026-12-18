@@ -1,0 +1,171 @@
+# AI OS 构建入口：make / make inspect / make clean
+# 交叉目标与 flags 全部集中在 toolchain/targets.mk
+include toolchain/targets.mk
+
+BUILD ?= build
+
+KERNEL_OBJS := $(BUILD)/kernel/entry.o $(BUILD)/kernel/kmain.o \
+               $(BUILD)/kernel/console.o $(BUILD)/kernel/fb.o \
+               $(BUILD)/kernel/font.o $(BUILD)/kernel/font_data.o \
+               $(BUILD)/kernel/syscall.o $(BUILD)/kernel/idt.o \
+               $(BUILD)/kernel/irq.o $(BUILD)/kernel/pmm.o \
+               $(BUILD)/kernel/kbd.o $(BUILD)/kernel/uart_rx.o \
+               $(BUILD)/kernel/pinyin.o $(BUILD)/kernel/settings.o \
+               $(BUILD)/kernel/cli.o \
+               $(addprefix $(BUILD)/kernel/net/, \
+                 checksum.o pci.o rtl8139.o ethernet.o arp.o ipv4.o \
+                 icmp.o udp.o tcp.o dns.o dhcp.o net_core.o \
+                 crypto.o ieee80211.o wifi_sim.o wifi_core.o) \
+               $(addprefix $(BUILD)/kernel/fs/, \
+                 blkdev.o blkdev_hw.o vfs.o fat.o ext.o ntfs.o) \
+               $(BUILD)/kernel/persist.o $(BUILD)/kernel/shell.o \
+               $(BUILD)/kernel/aish_core.o
+EFI_OBJS    := $(BUILD)/boot/uefi.o $(BUILD)/boot/jump.o
+
+LATIN_FONT  ?= auto
+CJK_FONT    ?= auto
+
+CROSS_BUILD   ?= build/cross
+CROSS_PREFIX  := $(CROSS_BUILD)/prefix/bin/x86_64-ai-elf-
+CROSS_SYSROOT := $(CROSS_BUILD)/sysroot
+USER_CFLAGS   := -O2 -ffreestanding -fno-builtin -fno-pic -fno-pie \
+                 -static -nostartfiles -nodefaultlibs -T toolchain/linker/user.ld \
+                 -Wl,--build-id=none \
+                 -I$(CROSS_SYSROOT)/usr/include -L$(CROSS_SYSROOT)/usr/lib
+
+.PHONY: all clean inspect cmake-kernel font cross-user test-net test-wifi test-wifi-flow test-fs test-shell test-persist
+
+all: $(BUILD)/ai-os.img
+
+$(BUILD) $(BUILD)/kernel $(BUILD)/kernel/net $(BUILD)/kernel/fs $(BUILD)/boot:
+	mkdir -p $@
+
+$(BUILD)/kernel/net/%.o: kernel/net/%.c | $(BUILD)/kernel/net
+	$(CC) $(KERNEL_CFLAGS) -Iinclude -Ikernel/net -c $< -o $@
+
+$(BUILD)/kernel/fs/%.o: kernel/fs/%.c | $(BUILD)/kernel/fs
+	$(CC) $(KERNEL_CFLAGS) -Iinclude -Ikernel/fs -c $< -o $@
+
+# shell 核心与内核内嵌 shell 共用一份源码（也可由交叉编译器编成用户态 ELF）
+$(BUILD)/kernel/aish_core.o: user/aish_core.c | $(BUILD)/kernel
+	$(CC) $(KERNEL_CFLAGS) -Iinclude -Iuser -c $< -o $@
+
+$(BUILD)/kernel/%.o: kernel/%.c | $(BUILD)/kernel
+	$(CC) $(KERNEL_CFLAGS) -Iinclude -c $< -o $@
+
+$(BUILD)/kernel/%.o: kernel/%.S | $(BUILD)/kernel
+	$(CC) $(KERNEL_CFLAGS) -Iinclude -c $< -o $@
+
+$(BUILD)/boot/%.o: boot/%.c | $(BUILD)/boot
+	$(CC) $(EFI_CFLAGS) -Iinclude -c $< -o $@
+
+$(BUILD)/boot/jump.o: boot/jump.S | $(BUILD)/boot
+	$(CC) $(EFI_CFLAGS) -Iinclude -c $< -o $@
+
+# 内核：ELF64 ET_EXEC，交给 UEFI 引导程序按 PT_LOAD 装载
+$(BUILD)/AIKERNEL.ELF: $(KERNEL_OBJS) linker/kernel.ld
+	$(LD) $(KERNEL_LDFLAGS) $(KERNEL_OBJS) -o $@
+
+# 引导：ELF64 shared -> objcopy 转 PE32+ EFI Application
+$(BUILD)/bootx64.so: $(EFI_OBJS) linker/efi_x86_64.lds
+	$(LD) $(EFI_LDFLAGS) $(EFI_OBJS) -o $@
+
+$(BUILD)/BOOTX64.EFI: $(BUILD)/bootx64.so tools/pe_reloc.py
+	$(OBJCOPY) $(EFI_OBJCOPY_SECTIONS) -O efi-app-x86_64 $< $@
+	$(PYTHON) tools/pe_reloc.py $@ $(BUILD)/bootx64.so
+
+# 可启动 FAT32 ESP 镜像（EFI/BOOT/BOOTX64.EFI 是 removable media 默认入口）
+$(BUILD)/ai-os.img: $(BUILD)/BOOTX64.EFI $(BUILD)/AIKERNEL.ELF tools/mkimage.py
+	$(PYTHON) tools/mkimage.py $@ \
+		--file /EFI/BOOT/BOOTX64.EFI $(BUILD)/BOOTX64.EFI \
+		--file /AIKERNEL.ELF $(BUILD)/AIKERNEL.ELF
+
+# 从系统 TTF/OTF 重建中英文点阵字库（CI 里作为独立步骤执行）
+font:
+	$(PYTHON) tools/mkfont.py --latin "$(LATIN_FONT)" --cjk "$(CJK_FONT)" \
+		--charset assets/font_charset.txt --out kernel/font_data.c
+
+inspect: all
+	@echo "== BOOTX64.EFI (PE32+ EFI Application) =="
+	$(OBJDUMP) -f $(BUILD)/BOOTX64.EFI
+	$(OBJDUMP) -p $(BUILD)/BOOTX64.EFI | grep -E '^Subsystem|Base Relocation Directory'
+	$(OBJDUMP) -p $(BUILD)/BOOTX64.EFI | grep -i 'DIR64' | head -4
+	@echo "== AIKERNEL.ELF (ELF64 ET_EXEC) =="
+	$(READELF) -h $(BUILD)/AIKERNEL.ELF | grep -E 'Type:|Machine:|Entry point'
+	$(READELF) -l $(BUILD)/AIKERNEL.ELF | grep -E 'LOAD|Entry'
+	@echo "== ai-os.img =="
+	file $(BUILD)/ai-os.img
+	ls -lh $(BUILD)/BOOTX64.EFI $(BUILD)/AIKERNEL.ELF $(BUILD)/ai-os.img
+
+# host 侧协议栈单元测试
+test-net:
+	$(CC) -O2 -std=gnu11 -Wall -Wextra -Wno-unused-function \
+		tools/test_net.c -o $(BUILD)/test_net
+	$(BUILD)/test_net
+
+# host 侧 WiFi 密码学单元测试（标准向量 + CCMP 往返）
+test-wifi:
+	$(CC) -O2 -std=gnu11 -Wall -Wextra -Wno-unused-function \
+		tools/test_wifi.c -o $(BUILD)/test_wifi
+	$(BUILD)/test_wifi
+
+# host 侧 WiFi 状态机集成测试：编译真实内核协议代码跑完整握手
+test-wifi-flow:
+	$(CC) -O2 -std=gnu11 -Wall -Wextra -Wno-unused-function \
+		-Wno-unused-parameter -I include -I kernel/net \
+		tools/test_wifi_flow.c kernel/net/crypto.c kernel/net/ieee80211.c \
+		kernel/net/wifi_sim.c kernel/net/wifi_core.c \
+		-o $(BUILD)/test_wifi_flow
+	$(BUILD)/test_wifi_flow
+
+# 磁盘/分区/文件系统集成测试：标准工具生成镜像 -> 真实内核驱动读写 -> 外部交叉验证
+test-fs:
+	python3 tools/make_test_fs.py
+	$(CC) -O1 -g -std=gnu11 -Wall -Wextra -Wno-unused-parameter \
+		-I include -I kernel -I kernel/fs \
+		tools/test_fs.c kernel/fs/blkdev.c kernel/fs/vfs.c \
+		kernel/fs/fat.c kernel/fs/ext.c kernel/fs/ntfs.c \
+		-o $(BUILD)/test_fs
+	$(BUILD)/test_fs $(BUILD)/fsimg
+	python3 tools/check_test_fs.py
+
+# shell 核心 host 语义测试（历史/变量/别名/管道/重定向/补全/glob）
+test-shell:
+	$(CC) -O1 -g -std=gnu11 -Wall -Wextra -Wno-unused-parameter \
+		-I user tools/test_shell.c user/aish_core.c -o $(BUILD)/test_shell
+	$(BUILD)/test_shell
+
+# 持久化集成测试：真实内核 persist.c + 回环镜像，覆盖固定盘/ISO/只读降级
+test-persist:
+	python3 tools/make_test_fs.py
+	$(CC) -O1 -g -std=gnu11 -Wall -Wextra -Wno-unused-parameter \
+		-I include -I kernel -I kernel/fs \
+		tools/test_persist.c kernel/persist.c kernel/fs/blkdev.c \
+		kernel/fs/vfs.c kernel/fs/fat.c kernel/fs/ext.c kernel/fs/ntfs.c \
+		kernel/settings.c -o $(BUILD)/test_persist
+	$(BUILD)/test_persist $(BUILD)/fsimg
+
+# 用造好的交叉编译器把 C/C++ 示例编译成 AI OS 用户态 ELF
+cross-user:
+	@test -x "$(CROSS_PREFIX)gcc" || \
+	  { echo "cross toolchain missing: run tools/build-cross.sh first"; exit 1; }
+	mkdir -p build/user
+	$(CROSS_PREFIX)gcc -std=gnu11 $(USER_CFLAGS) \
+		user/hello.c $(CROSS_SYSROOT)/usr/lib/crt0.o -lc -lgcc \
+		-o build/user/hello.elf
+	$(CROSS_PREFIX)g++ -std=c++17 $(USER_CFLAGS) -nostdinc++ \
+		user/hello.cpp $(CROSS_SYSROOT)/usr/lib/crt0.o -lc -lgcc \
+		-o build/user/hello_cpp.elf
+	$(CROSS_PREFIX)gcc -std=gnu11 $(USER_CFLAGS) -I user \
+		user/shell.c user/aish_core.c $(CROSS_SYSROOT)/usr/lib/crt0.o -lc -lgcc \
+		-o build/user/shell.elf
+	@echo "AI OS user programs: build/user/hello.elf build/user/hello_cpp.elf build/user/shell.elf"
+
+# 可选：CMake 交叉工具链构建内核
+cmake-kernel:
+	cmake -DCMAKE_TOOLCHAIN_FILE=toolchain/x86_64-ai-elf.cmake \
+	      -B $(BUILD)/cmake -S .
+	cmake --build $(BUILD)/cmake --target AIKERNEL.ELF
+
+clean:
+	rm -rf $(BUILD)

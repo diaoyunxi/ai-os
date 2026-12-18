@@ -1,0 +1,20 @@
+# 构建产物与本地镜像
+build/
+*.o
+*.a
+*.so
+*.elf
+*.EFI
+*.ELF
+*.img
+*.bin
+*.zip
+
+# Python / 编辑器缓存
+__pycache__/
+*.pyc
+.vscode/
+.idea/
+
+# 本地凭据（切勿提交）
+.gh_token

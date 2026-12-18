@@ -1,0 +1,15 @@
+/* AI 内核入口：rdi = struct ai_boot_info*（SysV ABI）
+ * 栈由 UEFI 引导程序提供；页表沿用 UEFI 的恒等映射，GDT/IDT 由 kmain 接管。 */
+    .code64
+    .section .text
+    .globl _start
+    .type _start, @function
+_start:
+    cli
+    cld
+    subq    $8, %rsp                /* 修正栈对齐后再 call C 函数 */
+    call    kmain
+1:
+    hlt
+    jmp     1b
+    .size _start, .-_start

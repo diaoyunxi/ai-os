@@ -1,0 +1,374 @@
+/* ==========================================================================
+ * AI OS —— UEFI 引导程序（BOOTX64.EFI, PE32+ EFI Application）
+ *
+ * 职责：从自身所在的 FAT 卷读取 AIKERNEL.ELF，按 PT_LOAD 装载到物理地址，
+ *       收集 GOP 帧缓冲与 UEFI 内存映射，ExitBootServices，跳入内核。
+ * 约定：UEFI 使用 MS x64 ABI；内核使用 SysV AMD64 ABI，切换由 jump.S 完成。
+ * ========================================================================== */
+#include <ai/uefi.h>
+#include <ai/elf64.h>
+#include <ai/boot_info.h>
+
+static struct efi_system_table  *g_st;
+static struct efi_boot_services *g_bs;
+
+/* 锚点：产生一条 R_X86_64_RELATIVE 重定位，objcopy 据此生成 PE .reloc，
+   固件把镜像加载到任意基址时也能修正数据段中的绝对地址。 */
+__attribute__((used, section(".data")))
+static void *const g_reloc_anchor = (void *)&g_st;
+
+/* jump.S：SysV ABI 入口，切换栈后永远不返回 */
+extern void ai_enter_kernel(uint64_t entry, uint64_t stack_top,
+                            struct ai_boot_info *info) __attribute__((sysv_abi));
+
+static void *ai_memcpy(void *dst, const void *src, UINTN n)
+{
+    uint8_t *d = dst;
+    const uint8_t *s = src;
+    for (UINTN i = 0; i < n; ++i) d[i] = s[i];
+    return dst;
+}
+
+static void ai_memset(void *dst, int c, UINTN n)
+{
+    uint8_t *d = dst;
+    for (UINTN i = 0; i < n; ++i) d[i] = (uint8_t)c;
+}
+
+static void efi_print(const CHAR16 *s)
+{
+    if (g_st->con_out)
+        g_st->con_out->output_string(g_st->con_out, (CHAR16 *)s);
+}
+
+static void efi_print_hex(uint64_t v)
+{
+    CHAR16 buf[19];
+    buf[0] = L'0'; buf[1] = L'x';
+    for (int i = 0; i < 16; ++i) {
+        uint8_t n = (uint8_t)((v >> (60 - 4 * i)) & 0xf);
+        buf[2 + i] = (CHAR16)(n < 10 ? L'0' + n : L'A' + n - 10);
+    }
+    buf[18] = 0;
+    efi_print(buf);
+}
+
+static void efi_halt(void)
+{
+    for (;;) __asm__ volatile("pause");
+}
+
+static void die(const CHAR16 *msg, EFI_STATUS status)
+{
+    efi_print(L"\r\nAI Boot ERROR: ");
+    efi_print(msg);
+    efi_print(L"  status=");
+    efi_print_hex(status);
+    efi_print(L"\r\n");
+    efi_halt();
+}
+
+/* 通过 LoadedImage->DeviceHandle 定位「本引导程序所在的」FAT 卷 */
+static EFI_STATUS read_kernel(EFI_HANDLE image, void **out, UINTN *out_size)
+{
+    struct efi_loaded_image_protocol *li = NULL;
+    struct efi_simple_file_system_protocol *fs = NULL;
+    struct efi_file_protocol *vol = NULL, *file = NULL;
+    struct efi_file_info *fi = NULL;
+    void *buf = NULL;
+    EFI_STATUS s;
+
+    s = g_bs->handle_protocol(image, &g_efi_loaded_image_protocol_guid, (void **)&li);
+    if (EFI_ERROR(s) || !li) return s ? s : EFI_NOT_FOUND;
+    s = g_bs->handle_protocol(li->device_handle,
+                              &g_efi_simple_file_system_protocol_guid, (void **)&fs);
+    if (EFI_ERROR(s) || !fs) return s ? s : EFI_NOT_FOUND;
+    s = fs->open_volume(fs, &vol);
+    if (EFI_ERROR(s)) return s;
+    s = vol->open(vol, &file, (CHAR16 *)L"AIKERNEL.ELF", EFI_FILE_MODE_READ, 0);
+    if (EFI_ERROR(s)) { vol->close(vol); return s; }
+
+    UINTN info_size = sizeof(struct efi_file_info) + 64;
+    s = g_bs->allocate_pool(EfiLoaderData, info_size, (void **)&fi);
+    if (EFI_ERROR(s)) goto out;
+    s = file->get_info(file, &g_efi_file_info_guid, &info_size, fi);
+    if (EFI_ERROR(s)) goto out;
+
+    UINTN size = (UINTN)fi->file_size;
+    if (size == 0 || size > (64ULL << 20)) { s = EFI_LOAD_ERROR; goto out; }
+    s = g_bs->allocate_pool(EfiLoaderData, size, &buf);
+    if (EFI_ERROR(s)) goto out;
+    UINTN got = size;
+    s = file->read(file, &got, buf);
+    if (EFI_ERROR(s) || got != size) { s = s ? s : EFI_DEVICE_ERROR; goto out; }
+
+    *out = buf;
+    *out_size = size;
+    buf = NULL;
+    s = EFI_SUCCESS;
+
+out:
+    if (buf) g_bs->free_pool(buf);
+    if (fi)  g_bs->free_pool(fi);
+    file->close(file);
+    vol->close(vol);
+    return s;
+}
+
+/* 解析 ELF64 并装载所有 PT_LOAD 段（恒等映射下 p_paddr 即物理地址） */
+static EFI_STATUS load_elf(void *buf, UINTN size, uint64_t *entry,
+                           uint64_t *lo, uint64_t *hi)
+{
+    if (size < sizeof(struct elf64_ehdr)) return EFI_LOAD_ERROR;
+    const struct elf64_ehdr *eh = buf;
+
+    if (eh->ident[0] != 0x7f || eh->ident[1] != 'E' ||
+        eh->ident[2] != 'L'  || eh->ident[3] != 'F' ||
+        eh->ident[4] != ELFCLASS64 || eh->ident[5] != ELFDATA2LSB ||
+        eh->ident[6] != EV_CURRENT || eh->type != ET_EXEC ||
+        eh->machine != EM_X86_64 || eh->version != EV_CURRENT ||
+        eh->phentsize != sizeof(struct elf64_phdr) ||
+        eh->phnum == 0 || eh->phnum > 64)
+        return EFI_LOAD_ERROR;
+    if (eh->phoff + (uint64_t)eh->phnum * eh->phentsize > size)
+        return EFI_LOAD_ERROR;
+
+    uint64_t min = ~0ULL, max = 0;
+    for (uint16_t i = 0; i < eh->phnum; ++i) {
+        const struct elf64_phdr *ph =
+            (const struct elf64_phdr *)((const uint8_t *)buf + eh->phoff +
+                                        (uint64_t)i * eh->phentsize);
+        if (ph->type != PT_LOAD || ph->memsz == 0) continue;
+        if (ph->filesz > ph->memsz ||
+            ph->offset + ph->filesz > size) return EFI_LOAD_ERROR;
+
+        uint64_t start = ph->paddr & ~(PAGE_SIZE - 1);
+        uint64_t end   = (ph->paddr + ph->memsz + PAGE_SIZE - 1) & ~(PAGE_SIZE - 1);
+        UINTN pages = (UINTN)((end - start) / PAGE_SIZE);
+        uint64_t phys = start;
+        EFI_STATUS s = g_bs->allocate_pages(AllocateAddress, EfiLoaderData,
+                                            pages, &phys);
+        if (EFI_ERROR(s)) return s;   /* 该物理区间已被固件占用 */
+
+        ai_memcpy((void *)(uintptr_t)ph->paddr,
+                  (const uint8_t *)buf + ph->offset, ph->filesz);
+        ai_memset((void *)(uintptr_t)(ph->paddr + ph->filesz), 0,
+                  ph->memsz - ph->filesz);
+        if (start < min) min = start;
+        if (end   > max) max = end;
+    }
+    if (min == ~0ULL) return EFI_LOAD_ERROR;
+
+    *entry = eh->entry;
+    *lo = min;
+    *hi = max;
+    return EFI_SUCCESS;
+}
+
+/* ==========================================================================
+ * 启动介质识别：LoadedImage->DeviceHandle 指向本引导程序所在的卷，
+ * 通过 Device Path（HardDrive / CDROM 节点）与 BlockIO Media 拿到
+ * 分区起始 LBA、磁盘签名、只读/可移动属性，写入 boot_info 供内核持久化层
+ * 决定「运行时日志 / 设置 / 状态存放在启动设备的哪个分区」。
+ * ISO(El Torito) 启动时该卷是 CD 上的 FAT 引导镜像且只读，内核会
+ * 在同一设备的可写分区上落盘状态。
+ * ========================================================================== */
+static void collect_boot_media(EFI_HANDLE image, struct ai_boot_info *bi)
+{
+    struct efi_loaded_image_protocol *li = NULL;
+    struct efi_device_path_protocol *dp = NULL;
+    struct efi_block_io_protocol *bio = NULL;
+    EFI_STATUS s;
+
+    s = g_bs->handle_protocol(image, &g_efi_loaded_image_protocol_guid, (void **)&li);
+    if (EFI_ERROR(s) || !li || !li->device_handle) return;
+    EFI_HANDLE dev = li->device_handle;
+
+    s = g_bs->handle_protocol(dev, &g_efi_block_io_protocol_guid, (void **)&bio);
+    const struct efi_block_io_media *m = (!EFI_ERROR(s) && bio) ? bio->media : NULL;
+
+    s = g_bs->handle_protocol(dev, &g_efi_device_path_protocol_guid, (void **)&dp);
+    if (!EFI_ERROR(s) && dp) {
+        const uint8_t *p = (const uint8_t *)dp;
+        uint32_t total = 0;
+        for (int guard = 0; guard < 64; ++guard) {
+            const struct efi_device_path_protocol *n =
+                (const struct efi_device_path_protocol *)p;
+            if (n->length < 4 || total + n->length > 4096) break;
+            total += n->length;
+            if (n->type == EFI_DP_TYPE_MEDIA && n->subtype == EFI_DP_MEDIA_HD &&
+                n->length >= sizeof(struct efi_hard_drive_device_path)) {
+                const struct efi_hard_drive_device_path *hd =
+                    (const struct efi_hard_drive_device_path *)p;
+                bi->boot_part_start = hd->partition_start;
+                bi->boot_part_size = hd->partition_size;
+                bi->boot_part_number = (uint8_t)hd->partition_number;
+                bi->boot_mbr_type = hd->mbr_type;
+                bi->boot_sig_type = hd->signature_type;
+                ai_memcpy(bi->boot_signature, hd->signature, 16);
+                bi->boot_has_dp = 1;
+            } else if (n->type == EFI_DP_TYPE_MEDIA &&
+                       n->subtype == EFI_DP_MEDIA_CDROM) {
+                bi->boot_cdrom_dp = 1;
+                bi->boot_has_dp = 1;
+            }
+            if (n->type == EFI_DP_TYPE_END && n->subtype == EFI_DP_END_ENTIRE) break;
+            p += n->length;
+        }
+        if (total) {
+            void *copy = NULL;
+            if (!EFI_ERROR(g_bs->allocate_pool(EfiLoaderData, total, &copy)) && copy) {
+                ai_memcpy(copy, dp, total);
+                bi->boot_dev_path = (uint64_t)(uintptr_t)copy;
+                bi->boot_dev_path_size = total;
+            }
+        }
+    }
+
+    if (m) {
+        bi->boot_media_blocks = m->last_block + 1;
+        bi->boot_readonly = m->read_only ? 1 : 0;
+        bi->boot_removable = m->removable_media ? 1 : 0;
+        bi->boot_logical_part = m->logical_partition ? 1 : 0;
+        uint32_t bs = m->block_size;
+        uint8_t shift = 0;
+        while ((1u << shift) < bs && shift < 15) ++shift;
+        bi->boot_block_shift = shift;
+    } else {
+        bi->boot_block_shift = 9;
+    }
+
+    if (bi->boot_cdrom_dp || (m && m->block_size == 2048) ||
+        (bi->boot_readonly && bi->boot_removable))
+        bi->boot_media_kind = AI_BOOT_MEDIA_ISO;
+    else if (bi->boot_removable)
+        bi->boot_media_kind = AI_BOOT_MEDIA_REMOVABLE;
+    else if (m || bi->boot_has_dp)
+        bi->boot_media_kind = AI_BOOT_MEDIA_FIXED;
+    else
+        bi->boot_media_kind = AI_BOOT_MEDIA_UNKNOWN;
+
+    bi->persist_magic = AI_BOOT_PERSIST_MAGIC;
+
+    efi_print(L"AI OS | boot media=");
+    static const CHAR16 *const kinds[] = {
+        L"unknown", L"fixed/img", L"removable", L"ISO/CD", L"RAM"
+    };
+    efi_print((CHAR16 *)kinds[bi->boot_media_kind > 4 ? 0 : bi->boot_media_kind]);
+    if (bi->boot_has_dp && bi->boot_part_start) {
+        efi_print(L" part_start=");
+        /* 十进制打印分区起始 LBA */
+        CHAR16 num[24];
+        uint64_t v = bi->boot_part_start;
+        int n = 0;
+        if (!v) num[n++] = L'0';
+        while (v) { num[n++] = (CHAR16)(L'0' + v % 10); v /= 10; }
+        CHAR16 out[24];
+        for (int i = 0; i < n; ++i) out[i] = num[n - 1 - i];
+        out[n] = 0;
+        efi_print(out);
+    }
+    efi_print(L"\r\n");
+}
+
+static void collect_framebuffer(struct ai_boot_info *bi)
+{
+    struct efi_graphics_output_protocol *gop = NULL;
+    EFI_STATUS s = g_bs->locate_protocol(&g_efi_graphics_output_protocol_guid,
+                                         NULL, (void **)&gop);
+    if (EFI_ERROR(s) || !gop || !gop->mode || !gop->mode->info) return;
+    bi->fb_base   = gop->mode->framebuffer_base;
+    bi->fb_size   = gop->mode->framebuffer_size;
+    bi->fb_width  = gop->mode->info->width;
+    bi->fb_height = gop->mode->info->height;
+    bi->fb_pitch  = gop->mode->info->pixels_per_scan_line;
+    bi->fb_bpp    = 32;
+}
+
+/* 标准 UEFI 交接：取映射 -> ExitBootServices；map key 变化则重试 */
+static EFI_STATUS exit_boot(EFI_HANDLE image, struct ai_boot_info *bi)
+{
+    UINTN map_size = 0, key = 0, desc_size = 0;
+    uint32_t desc_version = 0;
+    void *map = NULL;
+
+    EFI_STATUS s = g_bs->get_memory_map(&map_size, NULL, &key, &desc_size,
+                                        &desc_version);
+    if (s != EFI_BUFFER_TOO_SMALL && EFI_ERROR(s)) return s;
+    map_size += desc_size * 8;
+    s = g_bs->allocate_pool(EfiLoaderData, map_size, &map);
+    if (EFI_ERROR(s)) return s;
+
+    for (int attempt = 0; attempt < 8; ++attempt) {
+        UINTN sz = map_size;
+        s = g_bs->get_memory_map(&sz, (struct efi_memory_descriptor *)map,
+                                 &key, &desc_size, &desc_version);
+        if (s == EFI_BUFFER_TOO_SMALL) {
+            map_size = sz + desc_size * 4;
+            g_bs->free_pool(map);
+            s = g_bs->allocate_pool(EfiLoaderData, map_size, &map);
+            if (EFI_ERROR(s)) return s;
+            continue;
+        }
+        if (EFI_ERROR(s)) return s;
+
+        bi->mmap = (uint64_t)(uintptr_t)map;
+        bi->mmap_size = sz;
+        bi->mmap_desc_size = desc_size;
+        bi->mmap_desc_version = desc_version;
+
+        s = g_bs->exit_boot_services(image, key);
+        if (!EFI_ERROR(s)) return EFI_SUCCESS;
+        /* 失败说明 map key 已失效，允许再取一次映射 */
+    }
+    return EFI_LOAD_ERROR;
+}
+
+EFI_STATUS EFIAPI efi_main(EFI_HANDLE image, struct efi_system_table *st)
+{
+    g_st = st;
+    if (!st || !st->boot_services) return EFI_LOAD_ERROR;
+    g_bs = st->boot_services;
+
+    efi_print(L"AI OS | UEFI bootloader (x86_64-ai-none-msabi)\r\n");
+
+    void *kernel = NULL;
+    UINTN kernel_size = 0;
+    EFI_STATUS s = read_kernel(image, &kernel, &kernel_size);
+    if (EFI_ERROR(s)) die(L"cannot read AIKERNEL.ELF", s);
+
+    uint64_t entry = 0, klo = 0, khi = 0;
+    s = load_elf(kernel, kernel_size, &entry, &klo, &khi);
+    if (EFI_ERROR(s)) die(L"cannot load ELF64 kernel", s);
+
+    struct ai_boot_info *bi = NULL;
+    s = g_bs->allocate_pool(EfiLoaderData, sizeof(*bi), (void **)&bi);
+    if (EFI_ERROR(s)) die(L"cannot allocate boot info", s);
+    ai_memset(bi, 0, sizeof(*bi));
+    bi->magic = AI_BOOT_MAGIC;
+    bi->version = AI_BOOT_VERSION;
+    bi->kernel_phys_start = klo;
+    bi->kernel_phys_end = khi;
+    collect_framebuffer(bi);
+    collect_boot_media(image, bi);
+
+    /* 内核栈：64 KiB，SysV ABI 要求栈顶 16 字节对齐 */
+    uint64_t stack = 0;
+    s = g_bs->allocate_pages(AllocateAnyPages, EfiLoaderData, 16, &stack);
+    if (EFI_ERROR(s)) die(L"cannot allocate kernel stack", s);
+    uint64_t stack_top = stack + 16 * PAGE_SIZE;
+
+    efi_print(L"AI OS | kernel @ ");
+    efi_print_hex(entry);
+    efi_print(L", leaving UEFI...\r\n");
+
+    s = exit_boot(image, bi);
+    if (EFI_ERROR(s)) {
+        efi_print(L"AI Boot ERROR: ExitBootServices failed ");
+        efi_print_hex(s);
+        efi_halt();
+    }
+
+    ai_enter_kernel(entry, stack_top, bi);
+    return EFI_LOAD_ERROR;   /* 不可达 */
+}

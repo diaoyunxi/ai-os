@@ -1,0 +1,25 @@
+#ifndef _AI_UNISTD_H
+#define _AI_UNISTD_H
+#include <sys/types.h>
+#include <stdint.h>
+#define STDIN_FILENO  0
+#define STDOUT_FILENO 1
+#define STDERR_FILENO 2
+ssize_t write(int fd, const void *buf, size_t n);
+ssize_t read(int fd, void *buf, size_t n);
+int     close(int fd);
+off_t   lseek(int fd, off_t off, int whence);
+void   *sbrk(intptr_t inc);
+pid_t   getpid(void);
+int     isatty(int fd);
+unsigned int sleep(unsigned int sec);
+int     usleep(unsigned long usec);
+int     access(const char *path, int mode);
+int     chdir(const char *path);
+char   *getcwd(char *buf, size_t n);
+void    _exit(int status) __attribute__((noreturn));
+#define F_OK 0
+#define R_OK 4
+#define W_OK 2
+#define X_OK 1
+#endif

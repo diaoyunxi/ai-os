@@ -1,0 +1,111 @@
+/* AI 内核最小控制台：VGA 文本缓冲 + COM1 串口（QEMU -serial 可见） */
+#include "console.h"
+
+#define COM1        0x3f8
+#define VGA_COLS    80
+#define VGA_ROWS    25
+#define VGA_ATTR    0x1f        /* 白字蓝底 */
+
+static volatile uint16_t *const vga = (volatile uint16_t *)0xb8000;
+static unsigned g_row, g_col;
+static console_sink_t g_sink;
+
+static inline void outb(uint16_t port, uint8_t val)
+{
+    __asm__ volatile("outb %b0, %w1" : : "a"(val), "d"(port));
+}
+
+static inline uint8_t inb(uint16_t port)
+{
+    uint8_t v;
+    __asm__ volatile("inb %w1, %b0" : "=a"(v) : "d"(port));
+    return v;
+}
+
+static void scroll(void)
+{
+    for (unsigned y = 1; y < VGA_ROWS; ++y)
+        for (unsigned x = 0; x < VGA_COLS; ++x)
+            vga[(y - 1) * VGA_COLS + x] = vga[y * VGA_COLS + x];
+    for (unsigned x = 0; x < VGA_COLS; ++x)
+        vga[(VGA_ROWS - 1) * VGA_COLS + x] = (uint16_t)(VGA_ATTR << 8 | ' ');
+    g_row = VGA_ROWS - 1;
+}
+
+void console_init(void)
+{
+    outb(COM1 + 1, 0x00);      /* 关中断 */
+    outb(COM1 + 3, 0x80);      /* DLAB */
+    outb(COM1 + 0, 0x01);      /* 除数 1 -> 115200 */
+    outb(COM1 + 1, 0x00);
+    outb(COM1 + 3, 0x03);      /* 8N1 */
+    outb(COM1 + 2, 0xc7);      /* FIFO + 清 */
+    outb(COM1 + 4, 0x0b);
+    for (unsigned i = 0; i < VGA_ROWS * VGA_COLS; ++i)
+        vga[i] = (uint16_t)(VGA_ATTR << 8 | ' ');
+    g_row = g_col = 0;
+}
+
+void console_set_sink(console_sink_t fn) { g_sink = fn; }
+
+static void console_putc_raw(char c)
+{
+    while ((inb(COM1 + 5) & 0x20) == 0) { }   /* 等待发送保持寄存器空 */
+    outb(COM1, (uint8_t)c);
+
+    if (c == '\r') { g_col = 0; return; }
+    if (c == '\n') {
+        g_col = 0;
+        if (++g_row >= VGA_ROWS) scroll();
+        return;
+    }
+    if (c == '\b') {
+        if (g_col) --g_col;
+        vga[g_row * VGA_COLS + g_col] = (uint16_t)(VGA_ATTR << 8 | ' ');
+        return;
+    }
+    vga[g_row * VGA_COLS + g_col] = (uint16_t)(VGA_ATTR << 8 | (uint8_t)c);
+    if (++g_col >= VGA_COLS) {
+        g_col = 0;
+        if (++g_row >= VGA_ROWS) scroll();
+    }
+}
+
+void console_putc(char c)
+{
+    if (g_sink) g_sink(&c, 1);
+    console_putc_raw(c);
+}
+
+void console_puts(const char *s)
+{
+    uint32_t n = 0;
+    while (s[n]) ++n;
+    if (g_sink && n) g_sink(s, n);
+    for (uint32_t i = 0; i < n; ++i) console_putc_raw(s[i]);
+}
+
+void console_serial_write(const char *s, uint64_t n)
+{
+    for (uint64_t i = 0; i < n; ++i) {
+        while ((inb(COM1 + 5) & 0x20) == 0) { }
+        outb(COM1, (uint8_t)s[i]);
+    }
+}
+
+void console_put_hex(uint64_t v)
+{
+    static const char digits[] = "0123456789ABCDEF";
+    console_puts("0x");
+    for (int i = 60; i >= 0; i -= 4)
+        console_putc(digits[(v >> i) & 0xf]);
+}
+
+void console_put_u64(uint64_t v)
+{
+    char buf[21];
+    int n = 0;
+    if (!v) buf[n++] = '0';
+    while (v) { buf[n++] = (char)('0' + v % 10); v /= 10; }
+    while (n) console_putc(buf[--n]);
+}

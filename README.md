@@ -1,0 +1,268 @@
+# AI OS
+
+从零构建的 x86_64 操作系统，代号 **AI**。
+
+已完成：UEFI 引导、交叉编译体系、内核、中英文字体与图形控制台、
+内核 CLI（可调字号 / 中英文输入 / 系统设置）、PCI 网卡驱动、完整底层网络协议栈、
+802.11 WiFi 扫描与 WPA2 连接、**全设备磁盘扫描 + MBR/GPT 分区自动识别 +
+FAT12/16/32 · ext2/3/4 · NTFS 读写驱动**、**仿 zsh 的 AI Shell (aish)**、
+**启动设备分区上的完整持久化（日志/设置/状态/历史）**、CI 与交叉移植流水线。
+进程调度、用户态加载器仍略（内核内嵌 shell，用户态 ELF 已可交叉编译）。
+
+## 快速开始
+
+```bash
+make                  # 生成 build/ai-os.img（GPT + 64 MiB FAT32 ESP）
+make inspect          # 检查 PE32+ / ELF64 头
+make test-net         # 校验和向量 + 各层头部布局
+make test-wifi        # SHA1/PBKDF2/AES/PRF/CCMP 标准向量
+make test-wifi-flow   # 编译真实内核 WiFi 代码跑完整握手集成测试
+make test-fs          # 标准工具生成镜像 -> 真实内核 FS 驱动读写 -> 外部交叉验证
+make test-shell       # aish 核心语义：历史/补全/变量/别名/管道/重定向/glob
+make test-persist     # 真实 persist.c：固定盘 / ISO / 只读降级三种启动场景
+make clean
+```
+
+依赖：`gcc`、`binutils`、`python3` + Pillow；`make test-fs` 与 `make test-persist`
+另需 `dosfstools`、`e2fsprogs`、`ntfs-3g`、`gdisk`。可选入口：
+`make cmake-kernel`、`make font`、`make cross-user`（含 `build/user/shell.elf`）。
+
+## 内核 CLI
+
+内核启动后直接进入 CLI（图形控制台 + COM1 串口双通道），
+输入来自 PS/2 8042 键盘（IRQ1）与串口（IRQ4，支持 UTF-8 字节流）。
+
+| 能力 | 实现 |
+|---|---|
+| 文字大小 | `fontsize <1-4>`，点阵最近邻缩放，自动重排行列 |
+| 中英文输入 | 串口直接收 UTF-8；键盘走内置拼音输入法，`Ctrl+Space` 或 `ime` 切换 |
+| 拼音输入 | 字母组拼音 → 空格出候选 → 数字选字；约 200 个拼音 / 1200+ 汉字，字库自动收字 |
+| 系统设置 | `settings` / `set <键> <值>`，改网络项自动下发到协议栈 |
+| 联网 | `net` `arp` `dns` `ping` `ifconfig` `dhcp on\|off` `wifi ...` |
+| 磁盘文件 | `disks` `parts` `vols` `ls` `cat` `write` `rm` `fsstat` |
+| Shell | aish（仿 zsh）：历史 ↑↓ / `!!` / `!n` / `^旧^新`、Tab 补全、变量、别名、管道、重定向、glob、`cd`/`pwd`、`source` |
+| 持久化 | `persist` / `persist flush`；启动设备分区上的 AIOS.CFG / .LOG / .STA / .HIS |
+
+可设置的键：`ip` `netmask` `gateway` `dns` `dhcp` `fontsize` `ime`
+`wifi_ssid` `wifi_psk` `wifi_autoconnect`。
+
+命令一览：
+
+```
+help / clear / echo <文字>    帮助 / 清屏 / 回显（支持中文）
+fontsize <1-4>               调节文字大小
+ime                          切换中英文输入
+info                         系统信息与运行统计
+settings / set <键> <值>     查看/修改系统设置
+net / arp / dns [名字]       网络栈状态 / ARP 缓存 / 域名解析
+ping <IP>                    ICMP Echo
+ifconfig <IP> <掩码> <网关>  快速设置静态地址
+dhcp on|off                  开关 DHCP
+wifi scan|connect|status|disconnect|selftest
+disks / parts / vols         磁盘 / 分区 / 已挂载卷
+ls <卷>:/目录                列目录（如 ls 0:/）
+cat <卷>:/文件               读文件内容
+write <卷>:/文件 <文字>      写入/新建文件
+rm <卷>:/文件  /  fsstat     删除 / 查看文件信息
+fstest                       文件系统自检
+```
+
+路径统一为 `<卷号>:/路径`，卷号对应 `vols` 输出的序号（例如 ESP 通常是 `0`）。
+
+## 字体与界面
+
+`tools/collect_charset.py`（扫描源码中文字面量）→ `assets/font_charset.txt` →
+`tools/mkfont.py`（Pillow 栅格化）→ `kernel/font_data.c` →
+`tools/preview_ui.py`（渲染预览 + 缺字断言）。
+当前字库：95 个 ASCII(8x16) + 1225 个 CJK(16x16)，随内核装载，不依赖文件系统。
+界面预览见 `assets/fb_preview.png`；缩放、换行、滚动与单行重绘在 `kernel/fb.c`。
+
+## AI Shell（仿 zsh 的 aish）
+
+zsh 本体依赖完整 hosted libc（fork/exec、job control、pty、动态模块）与进程调度器，
+本系统的 sysroot 是 stub libc，**无法直接交叉编译 zsh**；因此仿写一套 zsh 交互语义的
+shell，且这套核心能被交叉编译器直接编译成 AI OS 用户态 ELF。
+
+| 文件 | 作用 |
+|---|---|
+| `user/aish_core.c` | 可移植核心：纯 C、只依赖 `<stdint.h>`，同一份源码编入内核并交叉编译进用户态 ELF |
+| `kernel/shell.c` | 内核 hooks：输出/重绘/命令分派/补全/glob/文件读写/历史持久化 |
+| `user/shell.c` | 用户态入口，`make cross-user` 产出 `build/user/shell.elf` |
+| `tools/test_shell.c` | 43 项核心语义 host 测试（`make test-shell`） |
+
+实现能力：
+
+- **行编辑**：左右/Home/End/退格/Delete/ANSI 转义、Ctrl+A/E/U/L/C/D、UTF-8 安全，
+  串口逐字回显 + 图形控制台整行重绘（中文拼音 IME 生成的字符直接插入行编辑器）
+- **历史**：↑↓、`!!`、`!n`、`!-n`、`!前缀`、`^旧^新`，`history` / `history -c`，
+  持久化到启动分区的 `AIOS.HIS`，启动时回读
+- **补全**：Tab 命令名 / 卷内路径补全，唯一候选自动补全、多候选列出
+- **变量与别名**：`FOO=bar`、`$FOO` / `${FOO}` / `$?`，`export` `env` `unset`，
+  `alias ll='...'` `unalias`，zsh 风格 `PROMPT`（`%n` `%m` `%~` `%#`）
+- **语法**：引号 `'...'` `"..."`、转义、注释 `#`、管道 `|`、`>` / `>>` 重定向、
+  `&&` `||` `;`、glob `*`/`?`（由 `fs_list` 展开）
+- **内建**：`echo` `cd` `pwd` `history` `alias` `unalias` `export` `env` `unset`
+  `source` `which` `true` `false` `exit` 等；其余命令经 hooks 交给内核 CLI 分派
+
+**边界**：无进程调度器/加载器，故没有 fork/exec、作业控制与后台任务（`jobs`/`fg`/`bg`
+会如实打印"no process scheduler"）；`user/shell.c` 是可交叉编译的 ELF 产物，
+内核里实际运行的是同一核心的 hooks 版本。
+
+## 磁盘扫描、分区与文件系统
+
+**块设备层**（`kernel/fs/blkdev*.c`）
+- `blkdev.c`：`struct blkdev`（`read`/`write` 按扇区）、注册、内存回环盘
+- `blkdev_hw.c`：**ATA/IDE PIO**（PIIX3/4，QEMU 默认，LBA48 命令 0x24/0x34）与
+  **AHCI**（ICH9/Q35，BAR5 MMIO、端口 command list/FIS/PRDT、DMA FIS 0x25/0x35）
+- 通过 PCI 配置机制 #1 扫描总线 0 的 class 0x01/0x01(IDE) 与 0x01/0x06(AHCI)，
+  逐个主/从设备 IDENTIFY，注册为 `hdN` / `sdN`；无中断，PIO/DMA 完成靠状态轮询。
+
+**分区扫描**（`kernel/fs/vfs.c`）
+- MBR 4 项 + EBR 扩展分区链（逻辑分区）、类型名映射
+- GPT 头 "EFI PART"、分区条目数组、类型 GUID（ESP / Linux filesystem /
+  Microsoft basic data / swap）与 UTF-16LE 分区名
+- 无分区表的整盘（超级软盘/U 盘）自动按整卷识别
+- 每个分区探测 boot 签名：NTFS "NTFS    "、ext 魔数 0xEF53、FAT BPB 簇数判定 12/16/32
+
+**文件系统驱动**
+
+| 驱动 | 读 | 写 |
+|---|---|---|
+| `fat.c` FAT12/16/32 | BPB、多份 FAT 同步、LFN 长名(UTF-16→UTF-8)、8.3 短名、目录遍历、簇链 | 簇链分配/释放、覆盖写、新建(8.3)、删除、stat |
+| `ext.c` ext2/3/4 | 超级块、组描述符(32/64 位)、inode 位图、**ext4 extent 树**、直接/一~三级间接块、线性目录项 | 块/组描述符/inode 位图更新、覆盖写可扩容、新建文件、删除、stat |
+| `ntfs.c` NTFS | `$BOOT`、`$MFT` runlist、MFT 记录 USA fixup、属性遍历、常驻/非常驻 `$DATA` mapping pairs、`$INDEX_ROOT`/`$INDEX_ALLOCATION`(INDX) 目录枚举 | 常驻数据改 MFT 记录写回、非常驻覆盖已分配簇并更新 real/init size、stat |
+| `vfs.c` | 卷注册、`<卷号>:/路径` 解析、list/read/write/delete/stat 统一 ops、相对分区偏移的扇区/字节读写 | 同左 |
+
+**验证方式**（`make test-fs`）：`tools/make_test_fs.py` 用 `mkfs.vfat`、
+`mkfs.ext2/3/4`、`mkfs.ntfs`、`debugfs`、`ntfscp`、`sgdisk` 生成 7 个单卷镜像与
+GPT / MBR+EBR 两张分区磁盘；`tools/test_fs.c` 把镜像 `mmap` 成回环块设备，
+直接编译**真实内核驱动代码**跑 71 项检查（分区方案、7 种 FS 识别、目录枚举、
+读、覆盖写、新建、删除、stat、分区偏移换算）；写入落回镜像后
+`tools/check_test_fs.py` 再用 `debugfs`/`ntfscat` 及 FAT 解析做 14 项外部交叉验证。
+
+**当前边界（如实说明）**
+- NTFS：不写 `$LogFile` 事务、不做索引 B+ 树插入，因此**不支持新建/删除/扩容写**；
+  压缩/加密/稀疏文件、EFS 未实现。
+- ext：不回放日志、不重算 metadata_csum；目录块满时不分配新目录块；
+  extent 树深度 > 0 时不新建分支（读不受限）。
+- FAT：新建仅生成 8.3 短名（读支持完整 LFN）；FAT12 根目录固定大小不可扩展。
+- 块设备暂按 512 B 逻辑扇区换算；4Kn 设备的扇区转换返回错误而非猜测。
+- AHCI 驱动需真实 SATA 控制器才能实测，内核里有完整实现路径；
+  当前自动测试覆盖回环设备与标准镜像，CI 的 QEMU 冒烟覆盖 ATA PIO 路径。
+
+## 持久化：状态写在启动设备的对应分区
+
+**启动介质识别**（`boot/uefi.c` + `include/ai/boot_info.h` v2）
+UEFI 引导程序用 `LoadedImage->DeviceHandle` 取 Device Path（HardDrive 节点的
+`PartitionStart` / `PartitionSize` / 签名、CDROM 节点）与 BlockIO Media
+（`ReadOnly` / `RemovableMedia` / `BlockSize` / `LastBlock`），写入 `boot_info` 的
+追加字段（`persist_magic` 校验），ExitBootServices 后仍有效。内核据此区分
+固定盘/img、可移动盘、ISO/CD（El Torito）与内存盘。
+
+**内核持久化层**（`kernel/persist.c` + `kernel/console.c` 的 sink）
+
+| 文件 | 内容 |
+|---|---|
+| `AIOS.CFG` | `settings.c` 的 key=value：IP/掩码/网关/DNS/DHCP/字号/IME/WiFi SSID 与 PSK |
+| `AIOS.LOG` | 所有 console 输出（启动信息、命令输出、错误、运行日志），16 KiB 滚动 |
+| `AIOS.STA` | `boot_count`、启动介质、分区 LBA/匹配情况、持久化卷/磁盘/文件系统、ticks |
+| `AIOS.HIS` | shell 命令历史 |
+
+- `persist_early_init()` 在 `console_init()` 后立刻注册 sink，连启动期日志都缓存；
+  `fs_init()` 后 `persist_init(bi)` 用 `boot_part_start` 匹配扫描出的分区，选定卷，
+  回读设置/历史，`boot_count++`，再把缓存日志一次性落盘；主循环 `persist_poll()`
+  节流刷新日志（100 ticks）、检测设置变更写回 CFG、定期更新 STA 的 uptime。
+- **硬盘/img 启动**：直接写引导程序所在分区（GPT/MBR 对应分区）。
+- **ISO 启动**：El Torito 的 FAT 引导镜像只读，自动选**同一设备**上的可写分区落盘；
+  整盘不可写则严格不跨设备，降级内存态并打印 `MEMORY-ONLY`。
+- 文件名全部 8.3（FAT12/16/32、ext2/3/4 通用）；追加语义由"读回 + 尾部拼接 +
+  覆盖写"实现；NTFS 卷因不支持新建文件，仅作只读/覆盖候选，不会被选为状态卷。
+- `persist` 命令查看介质/卷/启动计数，`persist flush` 立即落盘。
+
+**验证**（`make test-persist`）：直接编译真实内核 `persist.c` + 文件系统驱动 +
+`settings.c`，把标准工具生成的 GPT 分区盘与 NTFS 镜像复制后 `mmap` 成回环设备，
+`fork()` 隔离三种场景（固定盘/img、ISO/CD 只读、只读 NTFS 降级），共 44 项检查；
+父进程再直接搜索镜像文件字节，确认 `AIOS_STATE_V1`、启动日志、运行日志、
+修改后的设置与 shell 历史**确实写进了启动设备分区**，而只读介质未被改动。
+
+## 网卡驱动与底层协议栈
+
+`kernel/net/pci.c` 通过配置机制 #1 扫描总线 0，
+`kernel/net/rtl8139.c` 实现 Realtek RTL8139（QEMU `-device rtl8139`）：
+软复位、MAC 读取、RBSTART 环形缓冲（含回绕/溢出恢复）、4 个 TSD/TSAD
+描述符、PCI IRQ 注册。`struct netdev` 抽象 `send/recv/poll`。
+
+协议栈（100 Hz PIT 驱动定时器，中断只置标志）：
+
+| 层 | 文件 | 实现 |
+|---|---|---|
+| Ethernet II | `ethernet.c` | 0x0800/0x0806 分派；WiFi UP 时 IPv4 帧导向 CCMP |
+| ARP | `arp.c` | 请求/应答、缓存、老化、免费 ARP、待发队列 |
+| IPv4 | `ipv4.c` | 校验和、TTL、选路、受限广播；无线链路跳过 ARP |
+| ICMP / UDP / TCP | `icmp.c` `udp.c` `tcp.c` | Echo、端口分用、10 态 TCP 状态机与重传 |
+| DNS / DHCP | `dns.c` `dhcp.c` | A 查询/压缩指针/缓存；DISCOVER→ACK 解析 option |
+| 装配 | `net_core.c` | 初始化顺序、主循环、定时器、启动自检、`net_reconfigure` |
+
+## WiFi：扫描与连接
+
+`kernel/net/wifi_core.c` 是完整的 802.11 supplicant 状态机：
+`DOWN → SCANNING → AUTH → ASSOC → HANDSHAKE → UP`。
+
+| 模块 | 内容 |
+|---|---|
+| `ieee80211.c` | Probe Request/Auth/Assoc Request 构造、Beacon/Probe Response 的 SSID/RSN/信道 IE 解析、EAPOL-Key 帧与 MIC、PTK 派生、CCMP Nonce/AAD |
+| `crypto.c` | SHA-1、HMAC-SHA1、PBKDF2(4096)、WPA PRF-512、AES-128 加解密、RFC 3394 Key Wrap/Unwrap、AES-CCMP(CTR + CBC-MAC) |
+| `wifi_core.c` | 扫描缓存(16 BSS)、Open System 认证、关联、WPA2-PSK **四次握手**(msg1→msg2→msg3→msg4，GTK KDE 解密)、超时重试、CCMP 数据帧收发 |
+| `wifi_sim.c` | 协议级虚拟 AP + PCI 802.11 控制器探测 |
+| `wifi_dev.h` | `struct wifi_dev` 设备抽象（`tx` / `rx` / `set_channel`） |
+
+连接成功后 IP 流量由 `eth_send` 导向 `wifi_send_ip()`：
+加 CCMP 头(PN + KeyID)、LLC/SNAP、用 TK 做 CBC-MIC + CTR 加密，
+AP 侧解密后注入 `ip_receive()`，整条链路与有线协议栈共用。
+
+**硬件边界**：QEMU/OVMF 没有可模拟的 802.11 射频设备，
+`wifi_hw_probe()` 会扫描 PCI class 0x02/subclass 0x80 并如实打印探测结果；
+随后启用回环模拟 AP（3 个 BSS：开放 / 两个 WPA2-CCMP）把扫描、认证、
+关联、四次握手、CCMP 数据面在真实内核里完整跑通。
+真实网卡只需实现 `wifi_dev.h` 的一组 ops 即可替换模拟器；
+WPA3-SAE、802.11r/k/v、多 BSS 漫游尚未实现。
+
+## 交叉编译到 AI OS
+
+`toolchain/` 下：目标定义、用户态 sysroot（头/crt0/stub libc）、
+用户态链接脚本、`include/ai/syscall.h`（`syscall`，WRITE/EXIT/SBRK/YIELD）。
+`tools/build-cross.sh` 从源码构建 binutils + gcc/g++(c,c++) + libgcc + sysroot；
+`tools/build-cpython.sh` + `toolchain/config.site` 交叉编译 CPython。
+`make cross-user` 用造好的交叉编译器把 `user/hello.c` / `hello.cpp` 编成
+AI OS 用户态静态 ELF。CPython 完整链接仍需更完整的 hosted libc。
+
+## CI
+
+`.github/workflows/build.yml`：`build`（编译 + 字库重建/缺字断言 +
+`test-net`/`test-wifi`/`test-wifi-flow`/`test-fs`/`test-shell`/`test-persist`
++ PE/ELF/GPT/FAT32 校验）、
+`smoke`（QEMU + OVMF 引导，带 RTL8139，检查串口里 CLI 启动、
+`EAPOL msg3 verified`、`wifi: selftest PASS`、`fs: devices=`、
+`persist: boot media=`、`shell: aish`）、
+`cross-toolchain`、`cross-python`。
+
+本地冒烟：
+
+```bash
+qemu-system-x86_64 -m 256M -display none -no-reboot \
+  -drive if=pflash,format=raw,unit=0,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd \
+  -drive if=pflash,format=raw,unit=1,file=OVMF_VARS.fd \
+  -drive format=raw,file=build/ai-os.img \
+  -netdev user,id=n0 -device rtl8139,netdev=n0 -serial stdio
+```
+
+## 关键约定
+
+- 两个目标均为 freestanding：`x86_64-ai-none-elf`（内核，SysV ABI）与
+  `x86_64-ai-none-msabi`（引导，MS ABI / PE32+）；不链接 libc 与 crt。
+- 内核沿用 UEFI 恒等映射页表；中断由 PIT、键盘、串口、网卡 IRQ 驱动，
+  编译禁用 red zone 与 SIMD；磁盘控制器用轮询不占中断。
+- 设置、日志、启动状态与 shell 历史持久化在启动设备对应分区的 AIOS.* 文件里；
+  内核 CLI 内嵌 aish（仿 zsh），用户态 shell ELF 可交叉编译但尚无加载器。
+- `tools/mkimage.py` 纯标准库生成 GPT + FAT32 镜像；
+  `tools/pe_reloc.py` 把 ELF `R_X86_64_RELATIVE` 转成 PE `.reloc`。

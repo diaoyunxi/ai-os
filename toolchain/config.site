@@ -1,0 +1,53 @@
+# autoconf CONFIG_SITE：交叉编译 CPython 到 x86_64-ai-elf 时，
+# 目标机程序无法在构建机运行，故预置所有 AC_RUN_IFELSE / 运行时检测的结果。
+# 值对应 AI OS stub libc 的真实能力（见 toolchain/sysroot/src/libc.c）。
+
+# 设备与进程
+ac_cv_file__dev_ptmx=no
+ac_cv_file__dev_ptc=no
+ac_cv_func_fork=no
+ac_cv_func_getppid=no
+ac_cv_func_setpgid=no
+ac_cv_func_setpgrp=no
+ac_cv_func_setsid=no
+ac_cv_func_waitpid=no
+ac_cv_func_kill=no
+ac_cv_func_pipe=no
+ac_cv_func_dup2=no
+ac_cv_func_execv=no
+ac_cv_func_system=no
+
+# 网络（AI OS 当前无 socket 栈）
+ac_cv_func_getaddrinfo=no
+ac_cv_buggy_getaddrinfo=no
+ac_cv_working_getaddrinfo=no
+ac_cv_func_gethostbyname=no
+ac_cv_func_inet_pton=no
+ac_cv_enable_ipv6=no
+
+# 线程
+ac_cv_pthread_is_default=no
+ac_cv_pthread_system_supported=no
+ac_cv_kpthread=no
+ac_cv_func_pthread_key_create=no
+
+# 时间与区域
+ac_cv_func_gettimeofday=yes
+ac_cv_func_clock_gettime=no
+ac_cv_func_tzset=no
+ac_cv_have_tzname=no
+ac_cv_func_strftime=no
+ac_cv_func_mktime=no
+
+# 文件系统与动态加载
+ac_cv_func_dlopen=no
+ac_cv_func_mmap=no
+ac_cv_func_stat=yes
+ac_cv_func_fstat=yes
+ac_cv_func_opendir=no
+ac_cv_func_getcwd=yes
+ac_cv_func_chdir=no
+ac_cv_func_select=no
+ac_cv_func_poll=no
+ac_cv_func_getrusage=no
+ac_cv_func_setlocale=yes

@@ -1,0 +1,209 @@
+name: build-ai-os
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  AI_TARGET: x86_64-ai-elf
+
+jobs:
+  build:
+    name: build (x86_64-ai-none-elf)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential binutils dosfstools gdisk e2fsprogs ntfs-3g file cmake \
+            fonts-dejavu-core fonts-noto-cjk python3-pil
+
+      - name: Build UEFI loader, kernel and disk image
+        run: make -j"$(nproc)"
+
+      - name: Regenerate Chinese/English bitmap font
+        run: |
+          python3 tools/collect_charset.py
+          make font
+          python3 tools/mkfont.py --charset assets/font_charset.txt \
+            --out /tmp/font_check.c --preview build/font_preview.png
+          python3 tools/preview_ui.py --out build/ui_preview.png
+          python3 - <<'PY'
+          import re
+          src = open('kernel/font_data.c', encoding='utf-8').read()
+          glyphs = re.findall(r'\{0x([0-9a-f]{6}),', src)
+          print('bitmap font: 95 ASCII + %d CJK glyphs' % len(glyphs))
+          assert len(glyphs) >= 100, 'CJK glyph table too small'
+          PY
+          make -j"$(nproc)"          # 用 CI 字体重建的字库再编译一遍，确认可用
+
+      - name: Network + WiFi + filesystem tests
+        run: |
+          make test-net
+          make test-wifi
+          make test-wifi-flow
+          make test-fs
+          make test-shell
+          make test-persist
+
+      - name: Inspect PE32+ / ELF64 artifacts
+        run: make inspect
+
+      - name: Verify GPT + FAT32 ESP
+        run: |
+          sgdisk -v build/ai-os.img
+          dd if=build/ai-os.img of=build/esp.bin bs=512 skip=2048 count=131072
+          fsck.fat -n build/esp.bin
+
+      - name: Optional CMake cross-toolchain path
+        continue-on-error: true
+        run: make cmake-kernel
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ai-os-x86_64-${{ github.sha }}
+          if-no-files-found: error
+          path: |
+            build/BOOTX64.EFI
+            build/AIKERNEL.ELF
+            build/ai-os.img
+            build/font_preview.png
+            build/ui_preview.png
+            assets/fb_preview.png
+            kernel/font_data.c
+
+  smoke:
+    name: boot under QEMU / OVMF
+    needs: build
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: ai-os-x86_64-${{ github.sha }}
+          path: build
+
+      - name: Install QEMU and OVMF
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 ovmf
+
+      - name: Boot and check serial output
+        run: |
+          CODE=$(ls /usr/share/OVMF/OVMF_CODE_4M.fd /usr/share/OVMF/OVMF_CODE.fd 2>/dev/null | head -1)
+          VARS=$(ls /usr/share/OVMF/OVMF_VARS_4M.fd /usr/share/OVMF/OVMF_VARS.fd 2>/dev/null | head -1)
+          cp "$VARS" build/OVMF_VARS.fd
+          timeout 60s qemu-system-x86_64 \
+            -m 256M -smp 1 -display none -no-reboot \
+            -drive if=pflash,format=raw,unit=0,readonly=on,file="$CODE" \
+            -drive if=pflash,format=raw,unit=1,file=build/OVMF_VARS.fd \
+            -drive format=raw,file=build/ai-os.img \
+            -netdev user,id=n0 -device rtl8139,netdev=n0 \
+            -serial file:build/serial.log || true
+          cat build/serial.log
+          grep -q "AI OS is up" build/serial.log
+          grep -q "rtl8139:" build/serial.log
+          grep -q "net: stack = eth/arp/ipv4/icmp/udp/tcp/dns/dhcp" build/serial.log
+          grep -q "net: selftest started" build/serial.log
+          grep -q "AI OS v0.1  内核命令行界面" build/serial.log
+          grep -q "wifi: selftest PASS" build/serial.log
+          grep -q "EAPOL msg3 verified" build/serial.log
+          grep -q "fs: devices=" build/serial.log
+          grep -q "persist: boot media=" build/serial.log
+          grep -q "shell: aish" build/serial.log
+
+  # 从源码构建「交叉编译到 AI OS」的 gcc/g++ 工具链 + sysroot，
+  # 并验证它确实产出 x86_64-ai-elf 的用户态 ELF。
+  cross-toolchain:
+    name: cross gcc/g++ -> AI OS
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install cross-toolchain build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential flex bison libgmp-dev libmpfr-dev libmpc-dev \
+            texinfo curl wget file python3
+
+      - name: Cache installed cross toolchain + sysroot
+        uses: actions/cache@v4
+        with:
+          path: |
+            build/cross/prefix
+            build/cross/sysroot
+          key: ai-cross-${{ runner.os }}-${{ hashFiles('tools/build-cross.sh', 'toolchain/sysroot/**', 'toolchain/linker/user.ld', 'include/ai/syscall.h', 'user/hello.c', 'user/hello.cpp', 'Makefile') }}
+
+      - name: Build binutils + gcc(c,c++) + libgcc + AI OS sysroot
+        run: tools/build-cross.sh
+
+      - name: Verify cross-compiled user programs
+        run: |
+          file build/user/hello.elf build/user/hello_cpp.elf
+          build/cross/prefix/bin/x86_64-ai-elf-readelf -h build/user/hello.elf \
+            | grep -E 'Type:|Machine:'
+          build/cross/prefix/bin/x86_64-ai-elf-nm build/user/hello.elf | grep -q ' T main'
+
+      - name: Upload cross-compiled examples
+        uses: actions/upload-artifact@v4
+        with:
+          name: ai-cross-examples-${{ github.sha }}
+          if-no-files-found: warn
+          path: |
+            build/user/hello.elf
+            build/user/hello_cpp.elf
+            build/cross/libstdcxx.log
+
+  # CPython 交叉编译到 AI OS：configure + 核心库 + 静态可执行（best effort）。
+  # stub libc 尚未提供完整 hosted 能力，最终链接失败时保留日志并继续。
+  cross-python:
+    name: cross CPython -> AI OS
+    needs: cross-toolchain
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential autoconf automake libtool curl file python3
+
+      - name: Restore cross toolchain + sysroot
+        uses: actions/cache@v4
+        with:
+          path: |
+            build/cross/prefix
+            build/cross/sysroot
+          key: ai-cross-${{ runner.os }}-${{ hashFiles('tools/build-cross.sh', 'toolchain/sysroot/**', 'toolchain/linker/user.ld', 'include/ai/syscall.h', 'user/hello.c', 'user/hello.cpp', 'Makefile') }}
+
+      - name: Cross-compile CPython
+        run: tools/build-cpython.sh
+
+      - name: Upload CPython cross artifacts and diagnostics
+        uses: actions/upload-artifact@v4
+        with:
+          name: ai-cross-cpython-${{ github.sha }}
+          if-no-files-found: warn
+          path: |
+            build/cpython/pyconfig.h
+            build/cpython/Makefile.cross
+            build/cpython/config.log
+            build/cpython/configure.log
+            build/cpython/build.log
+            build/cpython/libpython*.a
+            build/cpython/python.aielf
