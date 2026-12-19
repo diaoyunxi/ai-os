@@ -89,6 +89,14 @@ float logf(float x)
     for (int i = 1; i <= 6; ++i) { a *= s2; sum += a / (float)(2 * i + 1); }
     return 2.0f * sum + (float)e * 0.69314718056f;
 }
+float log1pf(float x) {
+    if (x > -0.5f && x < 0.5f) {
+        float a = x, sum = x, x2 = x * x;
+        for (int i = 2; i <= 10; ++i) { a *= -x; sum += a / (float)i; }
+        return sum;
+    }
+    return logf(1.0f + x);
+}
 float log2f(float x) { return logf(x) * 1.44269504089f; }
 float powf(float x, float y)
 {
@@ -169,3 +177,6 @@ uint16_t ai_float_to_half(float f)
     if (mant & 0x1fffu) half |= 1u;
     return (uint16_t)(sign | ((uint32_t)exp << 10) | half);
 }
+
+/* ggml 本体 ggml-quants.c 需要的额外 libm 入口 */
+long lroundf(float x) { return (long)(x < 0 ? ceilf(x - 0.5f) : floorf(x + 0.5f)); }

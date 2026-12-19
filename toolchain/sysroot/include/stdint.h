@@ -29,6 +29,17 @@ typedef uint64_t uintmax_t;
 #define UINT32_MAX 4294967295U
 #define UINT64_MAX 18446744073709551615ULL
 #define SIZE_MAX   UINT64_MAX
+/* C99 *C 常量宏：ggml 本体（ggml-impl.h 的 fp16 转换）会用到 */
+#define INT8_C(c)   c
+#define INT16_C(c)  c
+#define INT32_C(c)  c
+#define INT64_C(c)  c ## LL
+#define UINT8_C(c)  c
+#define UINT16_C(c) c
+#define UINT32_C(c) c ## U
+#define UINT64_C(c) c ## ULL
+#define INTMAX_C(c)  c ## LL
+#define UINTMAX_C(c) c ## ULL
 #ifdef __cplusplus
 }
 #endif

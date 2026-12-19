@@ -3,6 +3,7 @@
 #include <string.h>
 #include "infer_core.h"
 int ai_ggml_scalar_selftest(char *report, size_t cap);
+int ai_ggml_upstream_selftest(char *report, size_t cap);
 int main(void)
 {
     static char report[8192];
@@ -11,6 +12,13 @@ int main(void)
     int nops = ai_ggml_scalar_selftest(oprep, sizeof(oprep));
     printf("%s", oprep);
     printf("GGML scalar ops: %s (%d/9)\n", nops == 9 ? "PASS" : "FAIL", nops);
+    /* P4：未修改的 ggml 上游量化层在 ring3 实跑，与宿主逐项比对 */
+    static char uprep[2048];
+    int up = ai_ggml_upstream_selftest(uprep, sizeof(uprep));
+    int upok = up / 1000, uptot = up % 1000;
+    printf("%s", uprep);
+    printf("ggml upstream quants: %s (%d/%d)\n",
+           upok == uptot && uptot == 10 ? "PASS" : "FAIL", upok, uptot);
     static const char *paths[] = { "1:/TINY.GGUF", "0:/TINY.GGUF", "2:/TINY.GGUF", 0 };
     for (int i = 0; paths[i]; ++i) {
         int t = ai_gguf_run(paths[i], report, sizeof(report));

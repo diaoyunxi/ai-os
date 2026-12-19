@@ -175,7 +175,18 @@ GEMV、add、mul 共 9 个算子，`tools/make_ggml_ref.py` 用纯 Python 双精
 同一份算子源码交叉进 `gguf_infer.elf`，开机在 ring3 打印
 `GGML scalar ops: PASS (9/9)`，CI 冒烟把它列为硬标记。
 
-**仍未完成**：llama.cpp/ggml 本体编译与逐 token 一致验证、主流量化（Q4_K 等）、
+**ggml 本体量化层接入（P4 阶段）**：`third_party/ggml/` vendored 上游
+ggml-org/ggml @ 1b7fc2e（MIT）的**未修改** `src/ggml-quants.c` 及依赖头；
+`user/ggml_upstream_glue.c` 由上游客 `type_traits` 表派生 4 个链接符号。
+`tools/ci-cross-check.sh` 把这份上游源码与其他用户态代码一起交叉编译到
+AI OS 目标 ABI，`make test-ggml-upstream` 用 **AI OS 的 libm 子集**在宿主
+跑 10 种真实量化（含 Q2_K/Q3_K/Q4_K/Q5_K/Q6_K/IQ4_NL），与宿主 libm
+生成的参考校验和逐位一致（10/10）。开机 ring3 实跑并打印
+`ggml upstream quants: PASS (10/10)`，CI 冒烟列为硬标记。
+这证明系统目前的 libc/libm/syscall/ISA 已能承载真实 ggml 代码。
+
+**仍未完成**：llama.cpp/ggml-base 其余本体（计算图/后端/GGUF 加载器）编译、
+逐 token 一致验证、主流量化的向量点积算子（ggml-cpu/quants.c 的 vec_dot）、
 tokenizer/KV cache/采样器、mmap 的按需分页（当前是一次性读入物理页）、
 多核/真线程/futex、完整 libstdc++ 与异常、任意 GGUF 模型加载
 （仅支持 ai-tiny 架构与 U32/STR KV 类型）。

@@ -24,7 +24,9 @@ TARGET_FLAGS=(-O2 -march=x86-64 -ffreestanding -fno-builtin -fno-pic -fno-pie
               -fno-stack-protector -mno-red-zone -static -nostartfiles
               -nodefaultlibs -T "$ROOT/toolchain/linker/user.ld"
               -Wl,--build-id=none)
-INC=(-I "$ROOT/toolchain/sysroot/include" -I "$ROOT/include" -I "$ROOT/user")
+INC=(-I "$ROOT/toolchain/sysroot/include" -I "$ROOT/include" -I "$ROOT/user"
+     -I "$ROOT/third_party/ggml/include" -I "$ROOT/third_party/ggml/src"
+     -I "$ROOT/third_party/ggml/src/ggml-cpu")
 CXXFLAGS=(-std=c++17 -fno-exceptions -fno-rtti -nostdinc++
           -I "$ROOT/toolchain/sysroot/include/cxx")
 
@@ -51,8 +53,11 @@ g++ "${CXXFLAGS[@]}" "${TARGET_FLAGS[@]}" "${INC[@]}" \
     "$TMP/crt0.o" "$TMP/libc.o" "$TMP/libm.o" -o "$OUT/mini_std.elf"
 build "$OUT/shell.elf" gcc -std=gnu11 \
     "$ROOT/user/shell.c" "$ROOT/user/aish_core.c"
+# ggml 本体量化层（未修改上游源码）交叉编译到同一目标 ABI
 build "$OUT/gguf_infer.elf" gcc -std=gnu11 \
-    "$ROOT/user/gguf_infer.c" "$ROOT/user/infer_core.c" "$ROOT/user/ggml_core.c"
+    "$ROOT/user/gguf_infer.c" "$ROOT/user/infer_core.c" "$ROOT/user/ggml_core.c" \
+    "$ROOT/third_party/ggml/src/ggml-quants.c" \
+    "$ROOT/user/ggml_upstream_glue.c" "$ROOT/user/ggml_upstream_test.c"
 
 echo "==> verify ELF64 / x86-64 / ET_EXEC / load base / entry / symbols"
 for f in "$OUT/hello.elf" "$OUT/hello_cpp.elf" "$OUT/mini_std.elf" \

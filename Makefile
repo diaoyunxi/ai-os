@@ -39,7 +39,7 @@ USER_CFLAGS   := -O2 -ffreestanding -fno-builtin -fno-pic -fno-pie \
 USER_CXXFLAGS := -std=c++17 -fno-exceptions -fno-rtti -nostdinc++ \
                  -I$(CROSS_SYSROOT)/usr/include/cxx
 
-.PHONY: all clean test-libm test-ggml-scalar inspect cmake-kernel font cross-user test-net test-wifi test-wifi-flow test-fs test-shell test-persist test-proc test-usercall test-gguf
+.PHONY: all clean test-libm test-ggml-scalar test-ggml-upstream inspect cmake-kernel font cross-user test-net test-wifi test-wifi-flow test-fs test-shell test-persist test-proc test-usercall test-gguf
 
 all: $(BUILD)/ai-os.img
 
@@ -188,6 +188,28 @@ test-lfn:
 		kernel/fs/fat.c kernel/fs/ext.c kernel/fs/ntfs.c \
 		-o $(BUILD)/test_lfn
 	$(BUILD)/test_lfn $(BUILD)/lfn.img
+
+# ggml 上游量化层：AI OS libm 子集 + 宿主 libc 跑 10 种真实量化，比对参考
+# （vendor 文件用 sysroot 头编译，使其数学调用落到我们的 libm.o 而非宿主 libm；
+#   printf/malloc/qsort 等仍解析到宿主 libc，便于在构建机上直接跑数值比对）
+UPSTREAM_INC := -I include -I user -I third_party/ggml/include \
+	-I third_party/ggml/src -I third_party/ggml/src/ggml-cpu
+test-ggml-upstream:
+	$(PYTHON) tools/make_ggml_upstream_ref.py > $(BUILD)/upstream_ref.log
+	$(CC) -O2 -std=gnu11 -I toolchain/sysroot/include \
+		-c toolchain/sysroot/src/libm.c -o $(BUILD)/libm_up.o
+	$(CC) -O2 -std=gnu11 -I toolchain/sysroot/include $(UPSTREAM_INC) \
+		-c third_party/ggml/src/ggml-quants.c -o $(BUILD)/ggml_quants_up.o
+	$(CC) -O2 -std=gnu11 $(UPSTREAM_INC) \
+		-c user/ggml_upstream_glue.c -o $(BUILD)/ggml_glue_up.o
+	$(CC) -O2 -std=gnu11 $(UPSTREAM_INC) \
+		-c user/ggml_upstream_test.c -o $(BUILD)/ggml_uptest_up.o
+	$(CC) -O2 -std=gnu11 tools/test_ggml_upstream_host.c \
+		$(BUILD)/ggml_uptest_up.o $(BUILD)/ggml_quants_up.o \
+		$(BUILD)/ggml_glue_up.o $(BUILD)/libm_up.o \
+		-o $(BUILD)/test_ggml_upstream
+	$(BUILD)/test_ggml_upstream
+	$(GIT) diff --exit-code -- user/ggml_upstream_ref.h
 
 # ggml 风格标量算子：宿主数值回归（独立 double 参考 + 真实算子源码）
 test-ggml-scalar: test-libm

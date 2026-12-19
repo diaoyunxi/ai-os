@@ -30,6 +30,7 @@ float modff(float x, float *ip);
 float expf(float x);
 float exp2f(float x);
 float logf(float x);
+float log1pf(float x);
 float log2f(float x);
 float powf(float x, float y);
 float tanhf(float x);
@@ -37,6 +38,7 @@ float sinf(float x);
 float cosf(float x);
 float hypotf(float a, float b);
 float coshf(float x);
+long lroundf(float x);
 
 /* IEEE 754 binary16 <-> binary32（ggml_fp16_t 软件转换） */
 float    ai_half_to_float(uint16_t h);
@@ -48,6 +50,7 @@ uint16_t ai_float_to_half(float f);
 #define NAN       (__builtin_nanf(""))
 #define M_PI      3.14159265358979323846
 #define M_E       2.7182818284590452354
+#define signbit(x) __builtin_signbit(x)
 #define isfinite(x) __builtin_isfinite(x)
 #define isnan(x)    __builtin_isnan(x)
 #define isinf(x)    __builtin_isinf(x)
