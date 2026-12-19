@@ -223,6 +223,8 @@ jobs:
               echo "FAIL: $1"
             fi
           }
+          check "AI OS | UEFI bootloader"
+          check "AI OS | kernel @ "
           check "autorun: spawning GGUF inference ring3 probe"
           check "AI OS first token: 11"
           check "AI OS is up"

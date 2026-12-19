@@ -35,8 +35,20 @@ static void ai_memset(void *dst, int c, UINTN n)
     for (UINTN i = 0; i < n; ++i) d[i] = (uint8_t)c;
 }
 
+/* OVMF 的 ConOut 在无显示设备的 CI 环境里看不到，DEBUG 又走另一条通道；
+   引导程序把同一份进度镜像到 0x3f8 串口，便于 QEMU 端到端验收。
+   固件已初始化串口线路，这里只需写发送保持寄存器。 */
+static void serial_puts(const CHAR16 *s)
+{
+    for (UINTN i = 0; s[i]; ++i) {
+        uint8_t c = (uint8_t)(s[i] > 0x7f ? '?' : s[i]);
+        __asm__ volatile("outb %b0, %w1" : : "a"(c), "Nd"((uint16_t)0x3f8) : "memory");
+    }
+}
+
 static void efi_print(const CHAR16 *s)
 {
+    serial_puts(s);
     if (g_st->con_out)
         g_st->con_out->output_string(g_st->con_out, (CHAR16 *)s);
 }

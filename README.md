@@ -369,6 +369,7 @@ qemu-system-x86_64 -m 256M -display none -no-reboot \
   `x86_64-ai-none-msabi`（引导，MS ABI / PE32+）；不链接 libc 与 crt。
 - 用户态 ABI 最多 4 个参数（`rdi/rsi/rdx/r10`），第 4 参数不能放 `rcx`；
   内核入口把 r10 转到 C 调用约定的第 5 参数。
+- 引导程序把 ConOut 进度同步镜像到 0x3f8 串口（CI 无显示设备时靠它验收）
 - 内核启动后由 `vm_init()` 接管页表（恒等映射 0-4GiB 但仅内核态可访问）；
   中断由 PIT、键盘、串口、网卡 IRQ 驱动，编译禁用 red zone 与 SIMD；
   磁盘控制器用轮询不占中断。
