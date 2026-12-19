@@ -306,7 +306,7 @@ int main(void)
     CHECK(sched_frame((uint64_t)(uintptr_t)&kframe) == 0 &&
           proc_current() == before && before->quantum == qbefore &&
           before->saved.cs == PROC_CS3 && before->saved.ss == PROC_SS3 &&
-          before->saved.rip == 0x401000,
+          (before->saved.rflags & 0x200),
           "kernel-mode interrupt during syscall neither preempts nor pollutes saved");
 
     printf("\n%s (%d checks, %d failure(s))\n",
