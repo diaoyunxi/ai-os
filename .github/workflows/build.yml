@@ -197,15 +197,17 @@ jobs:
             echo "::notice::inject: $(grep -E 'created|ESP HD|wrote|BootOrder|ERROR' build/vars.txt | tr '\n' '|')"
             echo "::notice::injecterr: $(grep -A12 'Traceback\|Error\|ERROR' build/vars.err | tr '\n' '|')"
             echo "==> real boot pass (with injected boot entry)"
-            timeout 45s qemu-system-x86_64 "${QARGS[@]}" \
+            timeout 12s qemu-system-x86_64 "${QARGS[@]}" \
               -serial file:build/serial.log \
-              -d int,cpu_reset,guest_errors -D build/qemu_int.log \
+              -d int,cpu_reset,guest_errors,in_asm -D build/qemu_int.log \
               2>build/qemu.err
             QRC=$?
             set -e
             echo "::notice::QEMU rc=$QRC serial=$(wc -c < build/serial.log)B debugcon=$(wc -c < build/debugcon.log)B stderr=$(wc -c < build/qemu.err)B"
             echo "::notice::qemu.err: $(tr '\n' '|' < build/qemu.err)"
             echo "::notice::exceptions: $(grep -E 'check_exception|#GP|#PF|#UD|Triple' build/qemu_int.log | tail -12 | tr '\n' '|')"
+            echo "::notice::intsize: $(wc -c < build/qemu_int.log)B intr=$(grep -c 'check_exception\|v=' build/qemu_int.log)"
+            echo "::notice::asm-tail: $(tail -c 1600 build/qemu_int.log | tr '\n' '|')"
             echo "::notice::debugcon: $(tr '\n' '|' < build/debugcon.log)"
             echo "::notice::serial: $(head -c 1800 build/serial.log | tr '\n' '|')"
             echo "::notice::warmup: $(grep -iE 'BdsDxe|Unsupported|Not Found|AI OS' build/warmup.log | tail -8 | tr '\n' '|')"
