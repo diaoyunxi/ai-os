@@ -310,6 +310,13 @@ CPython 核心风格 C 代码交叉到 AI OS 目标 ABI + 诊断产物）。
 `tools/build-cpython.sh` 做 CPython configure/make（best effort，保留全部日志）。
 主 CI 因此不依赖上百 MB 的外部源码镜像与数十分钟的编译器自举，四个 job 稳定判定。
 
+QEMU 实机引导暂为 best-effort：Ubuntu OVMF 自动生成的 `Boot0002` 是短设备路径
+（HD/USB 节点结尾、无 `MEDIA_FILEPATH_DP`），`LoadImage(BootPolicy=TRUE)` 直接返回
+`EFI_UNSUPPORTED`，串口日志为 `BdsDxe: failed to load Boot0002 ... Unsupported`
+（IDE 与 USB 可移动介质两种挂法实测一致），尚未走到加载 `BOOTX64.EFI`。需要向
+OVMF 变量注入带 `\EFI\BOOT\BOOTX64.EFI` 文件路径的启动项才能实机引导；诊断日志
+在 `ai-smoke-diagnostics-*` artifact 中。
+
 本地冒烟：
 
 ```bash

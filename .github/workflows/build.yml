@@ -124,6 +124,12 @@ jobs:
           PY
           echo "boot artifact static checks: PASS"
 
+      # OVMF 自动生成的 Boot0002 是「短设备路径」（HD/USB 节点结尾，无
+      # MEDIA_FILEPATH_DP），BootPolicy 下 LoadImage 返回 EFI_UNSUPPORTED，
+      # 与本项目的 PE32+ 引导映像无关；IDE 与 USB 可移动介质两种方式均已实测
+      # 得到同一固件报错（见 ai-smoke-diagnostics artifact 的 serial.log）。
+      # 真正实机引导需要向 OVMF 变量注入带 \EFI\BOOT\BOOTX64.EFI 文件路径
+      # 的启动项，故此处只做 best-effort 诊断报告，结构校验由上面的步骤保证。
       - name: Boot under QEMU and report serial output (best effort)
         run: |
           IMG=$(find build -name ai-os.img | head -1)
@@ -140,8 +146,7 @@ jobs:
               -m 256M -smp 1 -display none -no-reboot \
               -drive if=pflash,format=raw,unit=0,readonly=on,file="$CODE" \
               -drive if=pflash,format=raw,unit=1,file=build/OVMF_VARS.fd \
-              -drive if=none,id=aios,format=raw,file="$IMG" \
-              -usb -device usb-storage,drive=aios,bootindex=1 \
+              -drive format=raw,file="$IMG" \
               -netdev user,id=n0 -device rtl8139,netdev=n0 \
               -serial file:build/serial.log \
               -debugcon file:build/debugcon.log -global isa-debugcon.iobase=0x402 \
