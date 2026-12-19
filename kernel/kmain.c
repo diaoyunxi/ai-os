@@ -154,7 +154,7 @@ static void autorun_gguf_probe(void)
     if (fs_read_file("1:/GGUF_INF.ELF", elf, sizeof(elf), (uint32_t *)&got) || !got) {
         console_puts("autorun: read GGUF_INF.ELF failed\n"); return;
     }
-    console_puts("autorun: elf bytes="); fb_num(got); console_puts("\n");
+    console_puts("autorun: elf bytes="); console_put_u64(got); console_puts("\n");
     console_puts("autorun: spawning GGUF inference ring3 probe\n");
     int pid = proc_spawn_elf("gguf_infer", elf, got);
     if (pid < 0) console_puts("autorun: spawn failed\n");

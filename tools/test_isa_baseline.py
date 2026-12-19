@@ -50,6 +50,9 @@ def main(paths):
     total = 0
     for p in paths:
         bad = check(p, allow_sse)
+        if bad:
+            print('::error::ISA baseline offenders in %s: %s' %
+                  (p, ' | '.join(bad[:12])))
         assert not bad, ('%s 含非基线 x86-64 指令:\n  %s'
                          % (p, '\n  '.join(bad[:12])))
         n = len(subprocess.run(['objdump', '-d', p], capture_output=True,
