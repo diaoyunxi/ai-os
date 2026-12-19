@@ -96,9 +96,11 @@ int vol_read_bytes(struct volume *v, uint64_t off, void *buf, uint32_t len)
         fs_memcpy(out, sector + skip, n);
         out += n; len -= n; ++lba;
     }
-    while (len >= 512) {
-        if (vol_read_sectors(v, lba, 1, out)) return -1;
-        out += 512; len -= 512; ++lba;
+    /* 连续扇区合并为一次多扇区命令（ATA 侧已支持 chunk 搬运） */
+    uint32_t full = len / 512;
+    if (full) {
+        if (vol_read_sectors(v, lba, full, out)) return -1;
+        out += full * 512; len -= full * 512; lba += full;
     }
     if (len) {
         if (vol_read_sectors(v, lba, 1, sector)) return -1;

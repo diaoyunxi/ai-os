@@ -137,22 +137,29 @@ static int ata_io(struct blkdev *d, uint64_t lba, uint32_t n,
     while (done < n) {
         uint64_t cur = lba + done;
         if (cur >> 48) return -1;
+        /* 一条 LBA48 命令最多搬运 256 个扇区；此前硬编码 1，导致 186 KiB
+           ELF 要发 365 次独立 PIO 命令，在 QEMU 里拖过冒烟超时窗口。 */
+        uint32_t chunk = n - done;
+        if (chunk > 256) chunk = 256;
         if (ata_wait(a)) return -1;
-        ata_set_lba48(a, cur, 1);
+        ata_set_lba48(a, cur, (uint16_t)chunk);   /* 256 -> count low 0 */
         outb(a->base + ATA_CMD, writing ? 0x34 : 0x24);
         if (ata_wait(a)) return -1;
-        for (int spin = 0; spin < 100000; ++spin) {
-            uint8_t s = inb(a->base + ATA_STATUS);
-            if (s & SR_ERR) return -1;
-            if (s & SR_DRQ) break;
-            __asm__ volatile("pause");
-            if (spin == 99999) return -1;
+        for (uint32_t k = 0; k < chunk; ++k) {
+            uint8_t st = 0;
+            for (int spin = 0; spin < 100000; ++spin) {
+                st = inb(a->base + ATA_STATUS);
+                if (st & SR_ERR) return -1;
+                if (st & SR_DRQ) break;
+                __asm__ volatile("pause");
+                if (spin == 99999) return -1;
+            }
+            uint8_t *p = (uint8_t *)buf + (done + k) * d->sector_size;
+            if (writing) outsw(a->base + ATA_DATA, p, d->sector_size / 2);
+            else insw(a->base + ATA_DATA, p, d->sector_size / 2);
+            if (writing && ata_wait(a)) return -1;
         }
-        uint8_t *p = (uint8_t *)buf + done * d->sector_size;
-        if (writing) outsw(a->base + ATA_DATA, p, d->sector_size / 2);
-        else insw(a->base + ATA_DATA, p, d->sector_size / 2);
-        if (writing && ata_wait(a)) return -1;
-        ++done;
+        done += chunk;
     }
     return 0;
 }

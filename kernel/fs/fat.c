@@ -221,6 +221,22 @@ static uint32_t chain_read(struct volume *v, uint32_t start, uint8_t *buf,
     struct fat_priv *f = v->priv;
     uint32_t got = 0, c = start;
     uint32_t want = cap < size ? cap : size;
+    /* 快路径：镜像生成器按递增簇号分配，簇链连续时一次多扇区 PIO 读完整
+       文件。186 KiB 的 gguf_infer.elf 原来要逐簇读 365 次，在 QEMU 里会
+       占满整个 45s 冒烟窗口，开机探针连第一行提示都来不及打印。 */
+    uint32_t clusters = (want + f->cluster_size - 1) / f->cluster_size;
+    uint32_t prev = c;
+    int contiguous = 1;
+    for (uint32_t i = 1; i < clusters && contiguous; ++i) {
+        uint32_t next = fat_get(v, prev);
+        if (next >= fat_bad(f) || next != prev + 1) contiguous = 0;
+        prev = next;
+    }
+    if (contiguous && clusters) {
+        if (vol_read_bytes(v, cluster_off(f, c), buf, want)) return 0;
+        return want;
+    }
+    /* 慢路径：碎片簇逐簇拷贝 */
     for (int guard = 0; c && got < want && guard < 1000000; ++guard) {
         if (c >= fat_bad(f)) break;
         uint32_t n = f->cluster_size < want - got ? f->cluster_size : want - got;

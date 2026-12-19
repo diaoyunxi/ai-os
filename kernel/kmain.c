@@ -151,6 +151,8 @@ static void autorun_gguf_probe(void)
     if (fs_stat("1:/TINY.GGUF", &size, &isdir) || isdir || !size) {
         console_puts("autorun: stat TINY.GGUF failed\n"); return;
     }
+    console_puts("autorun: reading GGUF_INF.ELF bytes=");
+    console_put_u64(size); console_puts("\n");
     if (fs_read_file("1:/GGUF_INF.ELF", elf, sizeof(elf), (uint32_t *)&got) || !got) {
         console_puts("autorun: read GGUF_INF.ELF failed\n"); return;
     }
