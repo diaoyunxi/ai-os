@@ -67,9 +67,10 @@ static void serial_puts(const CHAR16 *s)
 
 static void efi_print(const CHAR16 *s)
 {
+    /* 只走 0x402/0x3f8 两个不依赖固件协议的通道。ConOut 的 OutputString
+       在无显示设备的固件上可能阻塞/异常，导致引导进度丢失；内核起来后
+       自有 GOP 帧缓冲与 VGA/串口 console，引导阶段无需 ConOut。 */
     serial_puts(s);
-    if (g_st->con_out)
-        g_st->con_out->output_string(g_st->con_out, (CHAR16 *)s);
 }
 
 static void efi_print_hex(uint64_t v)

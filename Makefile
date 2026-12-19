@@ -104,6 +104,7 @@ inspect: all
 
 # 按 EDK2 PeCoff 规则离线模拟 UEFI 固件装载 BOOTX64.EFI
 test-efi: $(BUILD)/BOOTX64.EFI
+	$(PYTHON) tools/test_efi_guids.py include/ai/uefi.h
 	$(PYTHON) tools/test_efi_loader.py $(BUILD)/BOOTX64.EFI
 
 # host 侧协议栈单元测试
