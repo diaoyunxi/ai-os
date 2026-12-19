@@ -42,18 +42,19 @@ static inline uint8_t io_in8(uint16_t port)
     return v;
 }
 
-/* OVMF 的 ConOut 在无显示设备的 CI 环境里看不到，DEBUG 又走另一条通道；
-   引导程序把同一份进度镜像到 0x3f8 串口，便于 QEMU 端到端验收。
-   固件刚打印完 BdsDxe 日志时 16550 FIFO 可能仍是满的，直接写 THR 会丢字符，
-   所以每次先轮询 LSR 的 THRE(bit5) 再写。0x402 是 QEMU isa-debugcon 独立通道。
-   dbg_mark() 只发一个 ASCII，用于定位「固件是否真的调用了入口」。 */
+/* 0x402 (QEMU isa-debugcon) 是无状态的独立通道，无条件先写，保证诊断
+   绝不因串口状态而丢失。0x3f8 串口只做「有界尽力而为」：THRE 轮询上限
+   取很小的值，超时就跳过该字符，绝不阻塞引导流程（QEMU 里每次 inb 都是
+   VM exit，过大的上限会让一次 efi_print 卡到冒烟超时）。
+   dbg_mark() 只发一个 ASCII，用于定位固件交接与各阶段进度。 */
 static void serial_char(uint8_t c)
 {
-    uint32_t spin = 0;
-    while (!(io_in8(0x3fd) & 0x20) && ++spin < 1000000)
-        __asm__ volatile("pause");
-    __asm__ volatile("outb %b0, %w1" : : "a"(c), "d"((uint16_t)0x3f8) : "memory");
     __asm__ volatile("outb %b0, %w1" : : "a"(c), "Nd"((uint16_t)0x402) : "memory");
+    uint32_t spin = 0;
+    while (!(io_in8(0x3fd) & 0x20) && ++spin < 256)
+        __asm__ volatile("pause");
+    if (io_in8(0x3fd) & 0x20)
+        __asm__ volatile("outb %b0, %w1" : : "a"(c), "d"((uint16_t)0x3f8) : "memory");
 }
 
 static void dbg_mark(uint8_t c) { serial_char(c); serial_char('\r'); serial_char('\n'); }
@@ -109,28 +110,30 @@ static EFI_STATUS read_kernel(EFI_HANDLE image, void **out, UINTN *out_size)
     EFI_STATUS s;
 
     s = g_bs->handle_protocol(image, &g_efi_loaded_image_protocol_guid, (void **)&li);
-    if (EFI_ERROR(s) || !li) return s ? s : EFI_NOT_FOUND;
+    if (EFI_ERROR(s) || !li) { dbg_mark('1'); return s ? s : EFI_NOT_FOUND; }
     s = g_bs->handle_protocol(li->device_handle,
                               &g_efi_simple_file_system_protocol_guid, (void **)&fs);
-    if (EFI_ERROR(s) || !fs) return s ? s : EFI_NOT_FOUND;
+    if (EFI_ERROR(s) || !fs) { dbg_mark('2'); return s ? s : EFI_NOT_FOUND; }
     s = fs->open_volume(fs, &vol);
-    if (EFI_ERROR(s)) return s;
+    if (EFI_ERROR(s)) { dbg_mark('3'); return s; }
     s = vol->open(vol, &file, (CHAR16 *)L"AIKERNEL.ELF", EFI_FILE_MODE_READ, 0);
-    if (EFI_ERROR(s)) { vol->close(vol); return s; }
+    if (EFI_ERROR(s)) { dbg_mark('4'); vol->close(vol); return s; }
+    dbg_mark('5');                      /* 内核文件已打开 */
 
     UINTN info_size = sizeof(struct efi_file_info) + 64;
     s = g_bs->allocate_pool(EfiLoaderData, info_size, (void **)&fi);
-    if (EFI_ERROR(s)) goto out;
+    if (EFI_ERROR(s)) { dbg_mark('6'); goto out; }
     s = file->get_info(file, &g_efi_file_info_guid, &info_size, fi);
-    if (EFI_ERROR(s)) goto out;
+    if (EFI_ERROR(s)) { dbg_mark('7'); goto out; }
 
     UINTN size = (UINTN)fi->file_size;
     if (size == 0 || size > (64ULL << 20)) { s = EFI_LOAD_ERROR; goto out; }
     s = g_bs->allocate_pool(EfiLoaderData, size, &buf);
-    if (EFI_ERROR(s)) goto out;
+    if (EFI_ERROR(s)) { dbg_mark('8'); goto out; }
     UINTN got = size;
     s = file->read(file, &got, buf);
-    if (EFI_ERROR(s) || got != size) { s = s ? s : EFI_DEVICE_ERROR; goto out; }
+    if (EFI_ERROR(s) || got != size) { dbg_mark('9'); s = s ? s : EFI_DEVICE_ERROR; goto out; }
+    dbg_mark('G');                      /* 内核文件已完整读入 */
 
     *out = buf;
     *out_size = size;
