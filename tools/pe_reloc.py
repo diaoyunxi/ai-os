@@ -62,6 +62,10 @@ def pe_checksum(buf):
     return (total + len(buf)) & 0xffffffff
 
 
+def elf_entry(elf):
+    return struct.unpack_from('<Q', elf, 24)[0]
+
+
 def patch(pe_path, elf_path):
     with open(elf_path, 'rb') as f:
         elf = f.read()
@@ -88,6 +92,24 @@ def patch(pe_path, elf_path):
     size_of_image, = struct.unpack_from('<I', img, opt + 56)
     size_of_headers, = struct.unpack_from('<I', img, opt + 60)
     sec_table = opt + size_opt
+
+    # 部分 binutils/objcopy 版本（CI 的 ubuntu-latest）把首个节的
+    # VirtualAddress 归零，导致 va < SizeOfHeaders，违反 PE/COFF 与 EDK2
+    # PeCoffLoaderGetPeHeader 的节边界校验，固件 LoadImage 返回
+    # EFI_UNSUPPORTED，镜像根本不会被装载。这里把该节抬到
+    # SizeOfHeaders 之后的第一个 section_align 边界（= ELF 里的 0x1000），
+    # 并让入口 RVA 与 ELF e_entry 一致，恢复 ELF 原本的 VMA 布局。
+    corrected = False
+    for i in range(nsec):
+        s = sec_table + i * 40
+        sva = struct.unpack_from('<I', img, s + 12)[0]
+        vsize = struct.unpack_from('<I', img, s + 8)[0]
+        if vsize and sva < size_of_headers:
+            target = (size_of_headers + section_align - 1) // section_align * section_align
+            struct.pack_into('<I', img, s + 12, target)
+            corrected = True
+    if corrected:
+        struct.pack_into('<I', img, opt + 16, elf_entry(elf))
 
     va = (size_of_image + section_align - 1) // section_align * section_align
     raw_size = (len(reloc) + file_align - 1) // file_align * file_align
