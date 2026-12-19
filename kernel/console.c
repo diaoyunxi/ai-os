@@ -52,8 +52,17 @@ void console_set_sink(console_sink_t fn) { g_sink = fn; }
 
 static void console_putc_raw(char c)
 {
-    while ((inb(COM1 + 5) & 0x20) == 0) { }   /* 等待发送保持寄存器空 */
-    outb(COM1, (uint8_t)c);
+    /* 无显示设备的 QEMU/CI 环境里 0x402 是 isa-debugcon 独立通道；
+       镜像一份输出，headless 冒烟才能验收内核日志。实机上该端口通常未使用。 */
+    outb(0x402, (uint8_t)c);
+
+    /* 等 THRE 必须有界：某些固件/虚拟 UART 不会置位 THRE，
+       无限等待会让内核在第一条输出处停摆。超时就跳过 0x3f8 这一路。 */
+    uint32_t spin = 0;
+    while (!(inb(COM1 + 5) & 0x20) && ++spin < 256)
+        __asm__ volatile("pause");
+    if (inb(COM1 + 5) & 0x20)
+        outb(COM1, (uint8_t)c);
 
     if (c == '\r') { g_col = 0; return; }
     if (c == '\n') {
@@ -90,8 +99,11 @@ void console_puts(const char *s)
 void console_serial_write(const char *s, uint64_t n)
 {
     for (uint64_t i = 0; i < n; ++i) {
-        while ((inb(COM1 + 5) & 0x20) == 0) { }
-        outb(COM1, (uint8_t)s[i]);
+        uint32_t spin = 0;
+        while (!(inb(COM1 + 5) & 0x20) && ++spin < 256)
+            __asm__ volatile("pause");
+        if (inb(COM1 + 5) & 0x20)
+            outb(COM1, (uint8_t)s[i]);
     }
 }
 
