@@ -296,6 +296,18 @@ int main(void)
     CHECK(proc_current() == probe_a && tfc->cs == PROC_CS3 &&
           tfc->ss == PROC_SS3 && (tfc->rflags & 0x200),
           "suspended frame survives syscall stack reuse (no #GP on iretq)");
+    /* syscall 处理途中的内核态 PIT 中断：帧 CS=0x08/SS=0x10，不得覆盖
+       用户态 saved、也不得抢占，否则切回 iretq 触发 #GP(0x10) */
+    struct trap_frame kframe;
+    memset(&kframe, 0, sizeof(kframe));
+    kframe.cs = 0x08; kframe.ss = 0x10; kframe.rip = 0x100000;
+    struct proc *before = proc_current();
+    int qbefore = before->quantum;
+    CHECK(sched_frame((uint64_t)(uintptr_t)&kframe) == 0 &&
+          proc_current() == before && before->quantum == qbefore &&
+          before->saved.cs == PROC_CS3 && before->saved.ss == PROC_SS3 &&
+          before->saved.rip == 0x401000,
+          "kernel-mode interrupt during syscall neither preempts nor pollutes saved");
 
     printf("\n%s (%d checks, %d failure(s))\n",
            failures ? "TESTS FAILED" : "ALL TESTS PASSED", checks, failures);

@@ -208,11 +208,16 @@ static struct proc *pick_next(void)
    struct proc.saved 私有副本，切回时再拷回栈上固定槽位后 iretq。 */
 uint64_t sched_frame(uint64_t frame_rsp)
 {
+    const struct trap_frame *f = (const struct trap_frame *)(uintptr_t)frame_rsp;
     if (!g_cur) {
         g_idle_frame = frame_rsp;                 /* 内核 idle 栈不与 syscall 共用 */
     } else {
-        memcopy(&g_cur->saved, (const void *)(uintptr_t)frame_rsp,
-                sizeof(struct trap_frame));
+        /* PIT 也可能在 syscall 处理途中到达，此时中断帧落在 syscall 内核栈
+           中部且 CS=0x08/SS=0x10。绝不能把它当成用户态挂起帧覆盖 saved，
+           否则切回时 iretq 加载内核态 SS 会 #GP(0x10)；也不要在 syscall
+           未完成时就抢占。抢占只发生在返回 ring3 的边界。 */
+        if ((f->cs & 3) != 3) return 0;
+        memcopy(&g_cur->saved, f, sizeof(struct trap_frame));
         g_cur->frame = frame_rsp;
         if (g_cur->state == PROC_RUNNING && --g_cur->quantum > 0) return 0;
         if (g_cur->state == PROC_RUNNING) g_cur->state = PROC_READY;
