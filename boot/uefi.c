@@ -580,11 +580,6 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE image, struct efi_system_table *st)
     s = load_elf(kernel, kernel_size, &entry, &klo, &khi);
     if (EFI_ERROR(s)) die(L"cannot load ELF64 kernel", s);
     dbg_mark('E');                  /* ELF 段已装载 */
-    /* 引导后半段只做同步固件调用，关掉 PIT 中断避免固件定时器处理例程
-       在 ExitBootServices 之前插入执行（CI 上观测到一次 #UD 发生在固件
-       定时器中断上下文中，导致引导停滞）。内核由 proc_hw_init 自行 sti。 */
-    __asm__ volatile("cli");
-    dbg_mark('l');
 
     struct ai_boot_info *bi = NULL;
     s = g_bs->allocate_pool(EfiLoaderData, sizeof(*bi), (void **)&bi);

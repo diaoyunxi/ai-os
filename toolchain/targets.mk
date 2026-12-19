@@ -26,7 +26,10 @@ PYTHON   ?= python3
 WARNINGS := -Wall -Wextra -Wshadow -Wno-unused-parameter
 
 # 内核：低 2GiB 线性地址、无 red zone、无 SIMD（未初始化 XSAVE/FPU）
-KERNEL_CFLAGS := -O2 -std=gnu11 -m64 \
+# -march=x86-64 显式锁定基线 ISA：不同发行版 GCC 的 -mtune=generic 会在 -O2
+# 下把变量移位优化成 BMI2 的 shlx 等 VEX 指令，而 QEMU 默认 qemu64 CPU
+# 不支持 BMI2，执行时会直接 #UD（本项目 CI 上实测卡死在 collect_boot_media）。
+KERNEL_CFLAGS := -O2 -std=gnu11 -m64 -march=x86-64 \
 	-ffreestanding -fno-builtin -fno-stack-protector -fno-stack-check \
 	-fno-pic -fno-pie -mcmodel=kernel -mno-red-zone \
 	-mno-sse -mno-sse2 -mno-sse3 -mno-mmx -mno-80387 \
@@ -36,7 +39,7 @@ KERNEL_CFLAGS := -O2 -std=gnu11 -m64 \
 
 # UEFI 应用：-fpic 生成位置无关 ELF，objcopy 再转成带 .reloc 的 PE32+
 # -fshort-wchar 保证 CHAR16 字符串字面量是 16 位
-EFI_CFLAGS := -O2 -std=gnu11 -m64 \
+EFI_CFLAGS := -O2 -std=gnu11 -m64 -march=x86-64 \
 	-ffreestanding -fno-builtin -fno-stack-protector -fno-stack-check \
 	-fshort-wchar -fpic -mno-red-zone \
 	-mno-sse -mno-sse2 -mno-mmx -mno-80387 \

@@ -395,3 +395,17 @@ CI 的 QEMU/OVMF 冒烟则停在固件侧：BdsDxe 打印
 之前的固件等待循环，与 PE 映像无关。为绕开启动项策略，ESP 根目录已内置
 `startup.nsh`，`BootOrder` 优先 OVMF EFI Shell（Boot0004），Boot0099 保留为后备。
 该项在 CI 中是 best-effort 诊断，不阻塞交付。
+
+
+## 后续修复记录（实机引导收尾）
+
+- `tools/test_efi_guids.py`：修正 `EFI_SIMPLE_FILE_SYSTEM_PROTOCOL_GUID`，
+  并对 4 个协议 GUID 做逐字段规范值回归。
+- 引导程序新增 `BlockIo + 自解析 FAT32` 读取路径：带 FilePath 节点的启动项下
+  `LoadedImage->DeviceHandle` 是分区句柄（只有 BlockIo/DevicePath，无
+  SimpleFileSystem），直接读 BPB、走 FAT 簇链扫描根目录即可拿到
+  `AIKERNEL.ELF`，只依赖已验证可靠的 `HandleProtocol`。
+- **`-march=x86-64` 锁定基线 ISA**：CI 的 GCC 在 `-O2` 下把变量移位优化成
+  BMI2 的 `shlx`（VEX 编码 `c4 e2 51 f7 c1`），而 QEMU 默认 `qemu64` CPU
+  不支持 BMI2，引导程序执行到该指令即触发 `#UD` 停摆。`tools/test_isa_baseline.py`
+  反汇编 PE 与内核 ELF，拒绝任何 VEX/EVEX、BMI1/2、AVX/SSE 寄存器指令。
