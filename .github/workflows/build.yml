@@ -46,6 +46,7 @@ jobs:
 
       - name: Network + WiFi + filesystem tests
         run: |
+          set -x
           make test-net
           make test-wifi
           make test-wifi-flow
