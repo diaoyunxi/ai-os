@@ -271,6 +271,32 @@ int main(void)
     CHECK(proc_isolation_selftest() == 0, "built-in ring3 isolation probes constructed");
     CHECK(proc_count() == 2, "isolation selftest spawns probe_ok and probe_bad");
 
+    /* ---- 挂起帧与 syscall 内核栈冲突回归 ----
+       进程内核栈同时是 TSS.RSP0/syscall 栈；挂起帧若原地留在栈上，
+       后续 syscall 压栈会覆盖 CS/SS，切回时 iretq -> #GP(0x10)。
+       这里模拟覆盖，验证私有副本能完好恢复。 */
+    uint64_t fa = sched_frame(idle_frame);
+    struct proc *probe_a = proc_current();
+    struct trap_frame *tfa = (struct trap_frame *)(uintptr_t)fa;
+    CHECK(probe_a && tfa->cs == PROC_CS3 && tfa->ss == PROC_SS3,
+          "saved frame restored into kernel-stack slot with ring3 CS/SS");
+    uint64_t fb = fa, rfb = 0;
+    for (int i = 0; i < 6; ++i) { rfb = sched_frame(fb); if (rfb) fb = rfb; }
+    struct proc *probe_b = proc_current();
+    CHECK(probe_b && probe_b != probe_a, "first probe preempted to the second");
+    memset((void *)(uintptr_t)fa, 0xa5, sizeof(struct trap_frame));
+    uint64_t fc = fb, rfc = 0;
+    int guard2 = 0;
+    while (guard2++ < 20) {
+        rfc = sched_frame(fc);
+        if (rfc) fc = rfc;
+        if (proc_current() == probe_a) break;
+    }
+    struct trap_frame *tfc = (struct trap_frame *)(uintptr_t)fc;
+    CHECK(proc_current() == probe_a && tfc->cs == PROC_CS3 &&
+          tfc->ss == PROC_SS3 && (tfc->rflags & 0x200),
+          "suspended frame survives syscall stack reuse (no #GP on iretq)");
+
     printf("\n%s (%d checks, %d failure(s))\n",
            failures ? "TESTS FAILED" : "ALL TESTS PASSED", checks, failures);
     return failures ? 1 : 0;

@@ -41,7 +41,8 @@ struct proc {
     uint64_t kstack_top;
     uint64_t ustack_top;
     uint64_t brk, brk_start, entry;
-    uint64_t frame;                  /* 保存的中断帧 rsp（指向 trap_frame.rax） */
+    uint64_t frame;                  /* 最近一次中断帧 rsp（仅诊断） */
+    struct trap_frame saved;         /* 挂起帧的私有副本，见 sched_frame 说明 */
     int      quantum;
     int      exit_code;
     uint64_t switches;

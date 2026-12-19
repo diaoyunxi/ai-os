@@ -113,21 +113,25 @@ static int alloc_user_stack(struct proc *p)
     return 0;
 }
 
-/* 构造与 idt.S 恢复段一致的中断帧；frame 必须 16 对齐 +8（SysV call 对齐） */
+/* 中断帧在进程内核栈上的落点：idt.S 的恢复段要求 16 对齐 +8 */
+static uint64_t frame_slot(const struct proc *p)
+{
+    uint64_t f = (p->kstack_top - sizeof(struct trap_frame) - 8) & ~0xfULL;
+    return f + 8;
+}
+
+/* 构造与 idt.S 恢复段一致的初始中断帧（存于私有副本，不占内核栈） */
 static void build_frame(struct proc *p, uint64_t entry)
 {
-    uint64_t frame = (p->kstack_top - sizeof(struct trap_frame) - 8) & ~0xfULL;
-    frame += 8;
-    struct trap_frame *f = (struct trap_frame *)(uintptr_t)frame;
-    memzero(f, sizeof(*f));
-    f->rip = entry;
-    f->cs = PROC_CS3;
-    f->ss = PROC_SS3;
-    f->rflags = 0x202u;                  /* IF=1，返回 ring3 后开中断 */
-    f->rsp = p->ustack_top - 16;
-    f->vector = 32;                      /* 伪 IRQ0，便于诊断 */
+    memzero(&p->saved, sizeof(p->saved));
+    p->saved.rip = entry;
+    p->saved.cs = PROC_CS3;
+    p->saved.ss = PROC_SS3;
+    p->saved.rflags = 0x202u;             /* IF=1，返回 ring3 后开中断 */
+    p->saved.rsp = p->ustack_top - 16;
+    p->saved.vector = 32;                 /* 伪 IRQ0，便于诊断 */
     p->entry = entry;
-    p->frame = frame;
+    p->frame = frame_slot(p);
 }
 
 int proc_spawn_elf(const char *name, const void *data, uint64_t size)
@@ -197,11 +201,18 @@ static struct proc *pick_next(void)
     return (struct proc *)0;
 }
 
+/* 抢占调度：中断帧落在 TSS.RSP0 指向的进程内核栈上，而同一片栈也是
+   syscall 入口的内核栈。若把挂起帧原地留在栈上，该进程后续 syscall 的
+   压栈/C 调用会覆盖它，切回时 iretq 读到被改坏的 CS/SS → #GP(0x10)
+   （实机跑频繁 sbrk 的 ggml 上游量化层时命中）。因此挂起帧一律复制到
+   struct proc.saved 私有副本，切回时再拷回栈上固定槽位后 iretq。 */
 uint64_t sched_frame(uint64_t frame_rsp)
 {
     if (!g_cur) {
-        g_idle_frame = frame_rsp;                 /* 保存内核 idle 的中断帧 */
+        g_idle_frame = frame_rsp;                 /* 内核 idle 栈不与 syscall 共用 */
     } else {
+        memcopy(&g_cur->saved, (const void *)(uintptr_t)frame_rsp,
+                sizeof(struct trap_frame));
         g_cur->frame = frame_rsp;
         if (g_cur->state == PROC_RUNNING && --g_cur->quantum > 0) return 0;
         if (g_cur->state == PROC_RUNNING) g_cur->state = PROC_READY;
@@ -219,7 +230,9 @@ uint64_t sched_frame(uint64_t frame_rsp)
     ++next->switches;
     proc_hw_activate(next);
     reap_zombies(frame_rsp);
-    return next->frame;
+    uint64_t dst = frame_slot(next);
+    memcopy((void *)(uintptr_t)dst, &next->saved, sizeof(struct trap_frame));
+    return dst;
 }
 
 void proc_exit_current(int status)
