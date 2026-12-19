@@ -215,9 +215,7 @@ static struct proc *pick_next(void)
 uint64_t sched_frame(uint64_t frame_rsp)
 {
     const struct trap_frame *f = (const struct trap_frame *)(uintptr_t)frame_rsp;
-    if (!g_cur) {
-        g_idle_frame = frame_rsp;                 /* 内核 idle 栈不与 syscall 共用 */
-    } else {
+    if (g_cur) {
         /* PIT 也可能在 syscall 处理途中到达，此时中断帧落在 syscall 内核栈
            中部且 CS=0x08/SS=0x10。绝不能把它当成用户态挂起帧覆盖 saved，
            否则切回时 iretq 加载内核态 SS 会 #GP(0x10)；也不要在 syscall
@@ -230,11 +228,21 @@ uint64_t sched_frame(uint64_t frame_rsp)
     }
     struct proc *next = pick_next();
     if (!next) {
-        g_cur = (struct proc *)0;
-        proc_hw_enter_idle();
-        reap_zombies(frame_rsp);
-        return g_idle_frame ? g_idle_frame : 0;
+        if (g_cur) {
+            /* 最后一个用户进程退出：切回内核 idle 的保存帧，恢复 kmain 流 */
+            g_cur = (struct proc *)0;
+            proc_hw_enter_idle();
+            reap_zombies(frame_rsp);
+            return g_idle_frame ? g_idle_frame : 0;
+        }
+        return 0;                 /* 本来就在 idle，正常返回本次中断 */
     }
+    /* 只在真正离开内核 idle 时记录返回点。此前每次 g_cur==NULL 的 PIT 中断
+       都无条件覆盖 g_idle_frame，会把 kmain 的执行帧改写成某个中断处理内部
+       的帧；用户进程全部退出后 iretq 到那个帧，kmain 的 shell_init/autorun
+       就再也不会被继续执行（实机表现为启动日志停在 isolation selftest，
+       之后只有 wifi/net 中断日志刷屏）。 */
+    if (!g_cur) g_idle_frame = frame_rsp;
     g_cur = next;
     next->state = PROC_RUNNING;
     next->quantum = PROC_QUANTUM;
