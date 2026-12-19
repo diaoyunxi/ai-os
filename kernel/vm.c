@@ -10,6 +10,9 @@
 #include "console.h"
 
 static uint64_t *g_kernel_pml4, *g_kernel_pdpt, *g_kernel_pd;
+/* CPU 不支持 1GiB 大页时，用 3 张 2MiB 页表展开 1..4GiB 直接映射。
+   这些表被所有进程 pdpt[1..3] 共享，绝不随 vm_space_destroy 释放。 */
+static uint64_t *g_kernel_pd_hi[3];
 static uint64_t  g_kernel_cr3;
 static uint64_t  g_kernel_lo, g_kernel_hi;   /* 内核镜像物理区间 */
 
@@ -63,19 +66,32 @@ void vm_init(const struct ai_boot_info *bi)
         if (phys >= g_kernel_lo && phys < g_kernel_hi) f |= VM_X;
         g_kernel_pd[i] = entry(phys, f) | PTE_PS;
     }
-    /* 1..4GiB：1GiB 大页 supervisor-only，NX=1 */
-    /* 中间级页表项必须放开 U/W/NX（x86_64 各级权限位是 AND/OR 累积语义），
-       真正的限制放在叶子项（大页或 PT 项）上。 */
+    /* 1..4GiB：supervisor-only + NX=1 的直接映射。
+       优先 1GiB 大页；QEMU 默认 qemu64 与部分老 CPU 没有 PDPE1GB，
+       此时展开成 2MiB 页表，语义完全一致（叶子项权限相同）。
+       中间级页表项必须放开 U/W/NX（各级权限位累积语义），真正的限制放叶子。 */
     g_kernel_pdpt[0] = entry((uint64_t)(uintptr_t)g_kernel_pd, VM_U | VM_W | VM_X);
-    for (uint32_t i = 1; i < 4; ++i)
-        g_kernel_pdpt[i] = entry((uint64_t)i * VM_BIG1G, VM_W) | PTE_PS;
+    if (vm_hw_has_1gb_pages()) {
+        for (uint32_t i = 1; i < 4; ++i)
+            g_kernel_pdpt[i] = entry((uint64_t)i * VM_BIG1G, VM_W) | PTE_PS;
+    } else {
+        console_puts("vm: no 1GiB pages, expanding 1-4GiB with 2MiB pages\n");
+        for (uint32_t i = 1; i < 4; ++i) {
+            uint64_t *pd = page_alloc();
+            if (!pd) {
+                console_puts("vm: FATAL cannot allocate high direct-map PD\n");
+                for (;;) __asm__ volatile("hlt");
+            }
+            for (uint32_t j = 0; j < 512; ++j)
+                pd[j] = entry((uint64_t)i * VM_BIG1G + (uint64_t)j * VM_BIG2M,
+                              VM_W) | PTE_PS;
+            g_kernel_pd_hi[i - 1] = pd;
+            g_kernel_pdpt[i] = entry((uint64_t)(uintptr_t)pd, VM_U | VM_W | VM_X);
+        }
+    }
     g_kernel_pml4[0] = entry((uint64_t)(uintptr_t)g_kernel_pdpt, VM_U | VM_W | VM_X);
     g_kernel_cr3 = (uint64_t)(uintptr_t)g_kernel_pml4;
 
-    if (!vm_hw_has_1gb_pages()) {
-        console_puts("vm: FATAL CPU lacks 1GiB page support\n");
-        for (;;) __asm__ volatile("hlt");
-    }
     vm_hw_enable_nxe_wp();                 /* EFER.NXE + CR0.WP */
     vm_hw_write_cr3(g_kernel_cr3);
     console_puts("vm: kernel cr3=0x"); console_put_hex(g_kernel_cr3);

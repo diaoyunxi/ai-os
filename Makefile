@@ -163,6 +163,13 @@ test-pmm:
 		kernel/pmm.c -o $(BUILD)/test_pmm_low
 	$(BUILD)/test_pmm_low
 
+# 无 1GiB 大页时 2MiB 展开的 vm_init 回归（真实 kernel/vm.c）
+test-vm-fallback:
+	$(CC) -O1 -g -std=gnu11 -Wall -Wextra -Wno-unused-parameter \
+		-I include -I kernel tools/test_vm_fallback.c \
+		kernel/vm.c -o $(BUILD)/test_vm_fallback
+	$(BUILD)/test_vm_fallback
+
 # 进程隔离测试：真实 vm.c/proc.c 的页表权限、ELF 加载、调度轮转、异常隔离
 test-proc:
 	$(CC) -O1 -g -std=gnu11 -Wall -Wextra -Wno-unused-parameter \

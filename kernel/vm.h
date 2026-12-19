@@ -7,7 +7,8 @@
  * 布局（低半区，PML4[0] 覆盖 0..512GiB）：
  *   0x00000000 - 0x00400000  内核镜像/保留（2MiB 大页，U/S=0，NX 按段）
  *   0x00400000 - 0x40000000  用户进程私有区（4KiB 页，U/S=1，默认 NX）
- *   0x40000000 - 4GiB        内核直接映射（1GiB 大页，U/S=0，NX=1）
+ *   0x40000000 - 4GiB        内核直接映射（1GiB 大页，U/S=0，NX=1；
+ *                            CPU 无 PDPE1GB 时展开为 2MiB 页，语义相同）
  *
  * 每个进程有独立的 PML4 / PDPT / PD / PT，但 PDPT[1..3] 与内核共享
  * （supervisor-only 直接映射），内核区 PD 项也复制为 supervisor-only。
