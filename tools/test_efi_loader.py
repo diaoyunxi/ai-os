@@ -103,7 +103,8 @@ def main(path):
                % (i, prd, srd, len(d)))
         sections.append((va, vs, srd, prd))
     ok(any(va <= entry_rva < va + max(vs, srd) for va, vs, srd, prd in sections),
-       'AddressOfEntryPoint inside a loaded section')
+       'AddressOfEntryPoint 0x%x inside a loaded section %s'
+       % (entry_rva, [(hex(v), hex(sz)) for v, sz, _, _ in sections]))
 
     # --- PeCoffLoaderLoadImage: 装载到 BASE ---
     ok((BASE & (sa - 1)) == 0, 'load address satisfies SectionAlignment')

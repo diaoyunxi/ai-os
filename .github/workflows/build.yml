@@ -46,6 +46,7 @@ jobs:
 
       - name: Network + WiFi + filesystem tests
         run: |
+          echo "::notice::entries: ELF=$(readelf -h build/bootx64.so | grep 'Entry point') PE=$(objdump -f build/BOOTX64.EFI | grep -i 'start address')"
           echo "::notice::PE sections: $(objdump -h build/BOOTX64.EFI | grep -E '^ *[0-9]+ ' | tr '\n' '|')"
           for t in test-net test-wifi test-wifi-flow test-fs test-shell \
                    test-persist test-proc test-usercall test-gguf test-efi; do
