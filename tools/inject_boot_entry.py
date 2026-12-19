@@ -41,33 +41,26 @@ def main(path):
             continue
         entry = bootentry.BootEntry(data=var.data)
         dp = entry.devicepath
-        has_hd = any(el.is_type(0x04, 0x01) for el in dp)
         has_fp = any(el.is_type(0x04, 0x04) for el in dp)
+        # OVMF 自动枚举出的项以 Ata(Primary,Master,0x0) 或 HD(...) 结尾，
+        # 都没有 FilePath 节点；带硬件前缀的项才是可补全的候选。
+        has_hw = any(el.devtype in (0x01, 0x02, 0x03) for el in dp)
         print('found %s: %s' % (name, entry))
-        if has_hd and not has_fp and chosen is None:
+        if has_hw and not has_fp and chosen is None:
             chosen = (name, idx, var, entry)
 
     if chosen is None:
-        print('no short HD boot entry found; creating one from scratch')
-        # 无现成项时构造一个 GPT HD 节点 + 文件路径（次选路径）
-        name, idx = 'Boot0001', 1
-        dp = devpath.DevicePath()
-        hd = devpath.DevicePathElem()
-        hd.set_gpt(1, 2048, 131072, 'C12A7328-F81F-11D2-BA4B-00A0C93EC93B')
-        dp.append(hd)
-        fp = devpath.DevicePathElem()
-        fp.set_filepath(FILEPATH)
-        dp.append(fp)
-        var = vl.create(name)
-        var.set_boot_entry(bootentry.LOAD_OPTION_ACTIVE, 'AI OS', dp)
-    else:
-        name, idx, var, entry = chosen
-        fp = devpath.DevicePathElem()
-        fp.set_filepath(FILEPATH)
-        entry.devicepath.append(fp)
-        var.data = bytes(entry)
-        var.update_time()
-        print('patched %s: %s' % (name, entry))
+        print('ERROR: no firmware-enumerated boot entry in varstore.')
+        print('Run QEMU once with this VARS file first (warm-up pass) so OVMF')
+        print('writes Boot#### entries before injecting the file path node.')
+        return 2
+    name, idx, var, entry = chosen
+    fp = devpath.DevicePathElem()
+    fp.set_filepath(FILEPATH)
+    entry.devicepath.append(fp)
+    var.data = bytes(entry)
+    var.update_time()
+    print('patched %s: %s' % (name, entry))
 
     order = vl.get('BootOrder')
     if order is None:

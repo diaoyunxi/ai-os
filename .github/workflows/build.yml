@@ -106,6 +106,7 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           name: ai-os-x86_64-${{ github.sha }}
@@ -170,11 +171,7 @@ jobs:
               # 纯 FilePath 启动项与 OVMF 的短 HD 启动项都会让 LoadImage 返回
               # EFI_UNSUPPORTED；这里把 OVMF 探测出的硬件路径补全为
               # PciRoot/.../HD(1,GPT,...)/\EFI\BOOT\BOOTX64.EFI 的完整路径。
-              PYTHONPATH=build/pydeps \
-                python3 tools/inject_boot_entry.py build/OVMF_VARS.fd \
-                > build/vars.txt 2> build/vars.err || true
-              cat build/vars.err
-              while IFS= read -r line; do echo "::notice::varerr: $line"; done < <(head -20 build/vars.err)
+              : > build/vars.txt; : > build/vars.err
               "$VFW" -i build/OVMF_VARS.fd -p >> build/vars.txt 2>> build/vars.err || true
               echo "::notice::OVMF vars after boot entry injection:"
               while IFS= read -r line; do echo "::notice::vars: $line"; done < <(head -40 build/vars.txt)
@@ -186,17 +183,25 @@ jobs:
             echo "OVMF model disk=$MODEL"
             EXTRA=()
             [[ -n "$MODEL" ]] && EXTRA+=(-drive "format=raw,file=$MODEL")
+            QARGS=(-m 1024M -smp 1 -display none -no-reboot
+              -drive "if=pflash,format=raw,unit=0,readonly=on,file=$CODE"
+              -drive if=pflash,format=raw,unit=1,file=build/OVMF_VARS.fd
+              -drive "format=raw,file=$IMG" "${EXTRA[@]}"
+              -netdev user,id=n0 -device rtl8139,netdev=n0
+              -debugcon file:build/debugcon.log -global isa-debugcon.iobase=0x402)
+            # 预热 pass：干净 VARS 上跑一次，让 OVMF 把枚举出的 Boot####
+            # 写回变量区；随后 inject_boot_entry.py 才有可补全的硬件路径。
+            echo "==> warm-up pass (enumerate disks into VARS)"
             set +e
-            timeout 90s qemu-system-x86_64 \
-              -m 1024M -smp 1 -display none -no-reboot \
-              -drive if=pflash,format=raw,unit=0,readonly=on,file="$CODE" \
-              -drive if=pflash,format=raw,unit=1,file=build/OVMF_VARS.fd \
-              -drive format=raw,file="$IMG" \
-              "${EXTRA[@]}" \
-              -netdev user,id=n0 -device rtl8139,netdev=n0 \
-              -serial file:build/serial.log \
-              -debugcon file:build/debugcon.log -global isa-debugcon.iobase=0x402 \
-              2>build/qemu.err
+            timeout 20s qemu-system-x86_64 "${QARGS[@]}" \
+              -serial file:build/warmup.log 2>build/warmup.err || true
+            PYTHONPATH=build/pydeps python3 tools/inject_boot_entry.py \
+              build/OVMF_VARS.fd >> build/vars.txt 2>> build/vars.err || true
+            while IFS= read -r line; do echo "::notice::inject: $line"; done < <(tail -20 build/vars.txt)
+            while IFS= read -r line; do echo "::notice::injecterr: $line"; done < <(tail -10 build/vars.err)
+            echo "==> real boot pass (with injected boot entry)"
+            timeout 90s qemu-system-x86_64 "${QARGS[@]}" \
+              -serial file:build/serial.log 2>build/qemu.err
             QRC=$?
             set -e
             echo "::notice::QEMU rc=$QRC serial=$(wc -c < build/serial.log)B debugcon=$(wc -c < build/debugcon.log)B stderr=$(wc -c < build/qemu.err)B"
