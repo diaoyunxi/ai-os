@@ -102,17 +102,14 @@ static void die(const CHAR16 *msg, EFI_STATUS status)
 
 #define EFI_LOCATE_BY_PROTOCOL 2
 
-/* 在给定句柄上打开 SimpleFileSystem 卷并读入 AIKERNEL.ELF */
-static EFI_STATUS load_from_volume(EFI_HANDLE h, void **out, UINTN *out_size)
+/* 从 SimpleFileSystem 协议实例读入 AIKERNEL.ELF */
+static EFI_STATUS load_from_fs(struct efi_simple_file_system_protocol *fs,
+                               void **out, UINTN *out_size)
 {
-    struct efi_simple_file_system_protocol *fs = NULL;
     struct efi_file_protocol *vol = NULL, *file = NULL;
     struct efi_file_info *fi = NULL;
     void *buf = NULL;
-    EFI_STATUS s = g_bs->handle_protocol(
-        h, &g_efi_simple_file_system_protocol_guid, (void **)&fs);
-    if (EFI_ERROR(s) || !fs) { dbg_mark('a'); return s ? s : EFI_NOT_FOUND; }
-    s = fs->open_volume(fs, &vol);
+    EFI_STATUS s = fs->open_volume(fs, &vol);
     if (EFI_ERROR(s)) { dbg_mark('b'); return s; }
     s = vol->open(vol, &file, (CHAR16 *)L"AIKERNEL.ELF", EFI_FILE_MODE_READ, 0);
     if (EFI_ERROR(s)) { dbg_mark('c'); vol->close(vol); return s; }
@@ -146,7 +143,16 @@ out:
     return s;
 }
 
-/* 定位「本引导程序所在的」FAT 卷：三条路径逐级兜底。
+static EFI_STATUS load_from_volume(EFI_HANDLE h, void **out, UINTN *out_size)
+{
+    struct efi_simple_file_system_protocol *fs = NULL;
+    EFI_STATUS s = g_bs->handle_protocol(
+        h, &g_efi_simple_file_system_protocol_guid, (void **)&fs);
+    if (EFI_ERROR(s) || !fs) { dbg_mark('a'); return s ? s : EFI_NOT_FOUND; }
+    return load_from_fs(fs, out, out_size);
+}
+
+/* 定位「本引导程序所在的」FAT 卷：多条路径逐级兜底。
    用带 FilePath 节点的启动项加载时，LoadedImage->DeviceHandle 常是
    分区(BlockIo)句柄而非 SimpleFileSystem 卷句柄，故不能只依赖它。 */
 static EFI_STATUS read_kernel(EFI_HANDLE image, void **out, UINTN *out_size)
@@ -155,6 +161,17 @@ static EFI_STATUS read_kernel(EFI_HANDLE image, void **out, UINTN *out_size)
     EFI_STATUS s = g_bs->handle_protocol(
         image, &g_efi_loaded_image_protocol_guid, (void **)&li);
     if (EFI_ERROR(s) || !li) { dbg_mark('1'); return s ? s : EFI_NOT_FOUND; }
+
+    /* 路径 0：LocateProtocol 直接取 SimpleFileSystem 实例。
+       该函数指针偏移 0x140 也用于 collect_framebuffer，最少依赖。 */
+    struct efi_simple_file_system_protocol *fs0 = NULL;
+    s = g_bs->locate_protocol(&g_efi_simple_file_system_protocol_guid,
+                              NULL, (void **)&fs0);
+    dbg_mark('P');
+    if (!EFI_ERROR(s) && fs0) {
+        s = load_from_fs(fs0, out, out_size);
+        if (!EFI_ERROR(s)) { dbg_mark('Q'); return EFI_SUCCESS; }
+    }
 
     /* 路径 1：LoadedImage->DeviceHandle（普通 removable media 启动） */
     s = load_from_volume(li->device_handle, out, out_size);
@@ -171,10 +188,6 @@ static EFI_STATUS read_kernel(EFI_HANDLE image, void **out, UINTN *out_size)
         if (!EFI_ERROR(s)) { dbg_mark('I'); return EFI_SUCCESS; }
     }
     dbg_mark('3');
-    efi_print_hex(s);       /* LocateDevicePath 返回码 */
-    dbg_mark('L');
-    efi_print_hex((uint64_t)(uintptr_t)g_bs->locate_device_path);
-    dbg_mark('M');
 
     /* 路径 3：枚举所有 SimpleFileSystem 卷，逐个找含内核文件的那个 */
     UINTN count = 0;
@@ -196,8 +209,6 @@ static EFI_STATUS read_kernel(EFI_HANDLE image, void **out, UINTN *out_size)
         return last;
     }
     dbg_mark('4');
-    efi_print_hex(s);       /* LocateHandleBuffer 返回码 */
-    dbg_mark('N');
     return s ? s : EFI_NOT_FOUND;
 }
 
