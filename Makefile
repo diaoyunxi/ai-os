@@ -156,6 +156,13 @@ test-persist:
 		kernel/settings.c -o $(BUILD)/test_persist
 	$(BUILD)/test_persist $(BUILD)/fsimg
 
+# PMM 低位物理页保留回归（真实 kernel/pmm.c）
+test-pmm:
+	$(CC) -O1 -g -std=gnu11 -Wall -Wextra -Wno-unused-parameter \
+		-I include -I kernel tools/test_pmm_low.c \
+		kernel/pmm.c -o $(BUILD)/test_pmm_low
+	$(BUILD)/test_pmm_low
+
 # 进程隔离测试：真实 vm.c/proc.c 的页表权限、ELF 加载、调度轮转、异常隔离
 test-proc:
 	$(CC) -O1 -g -std=gnu11 -Wall -Wextra -Wno-unused-parameter \

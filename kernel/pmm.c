@@ -4,6 +4,10 @@
 #include "console.h"
 
 #define MAX_PAGES (1u << 20)        /* 覆盖 4 GiB / 4 KiB */
+/* 低 1 MiB 物理内存不参与分配：既是 BIOS/UEFI 常驻数据区，也避免
+   pmm_alloc 首命中物理页 0 —— 该地址在 C 里等于 NULL，vm_init 的
+   `if (!g_kernel_pml4)` 会把它误判成页表分配失败而卡死内核启动。 */
+#define LOW_RESERVED_PAGES (0x100000u / 0x1000u)
 static uint8_t bitmap[MAX_PAGES / 8];
 static uint64_t total_pages, free_pages, first_hint;
 static int initialized;          /* proc_init 的 vm_init 之后 net_init 会再次调用 pmm_init */
@@ -25,16 +29,22 @@ void pmm_init(const struct ai_boot_info *bi)
             uint64_t start = (d->phys_start + 0xfff) & ~0xfffULL;
             uint64_t end = (d->phys_start + d->pages * 0x1000) & ~0xfffULL;
             for (uint64_t p = start / 0x1000; p < end / 0x1000; ++p) {
-                if (p < MAX_PAGES && !bit_get(p)) { bit_set(p); ++free_pages; }
+                if (p >= LOW_RESERVED_PAGES && p < MAX_PAGES && !bit_get(p)) {
+                    bit_set(p); ++free_pages;
+                }
             }
         }
         d = (const struct ai_mem_desc *)((const uint8_t *)d + bi->mmap_desc_size);
     }
     total_pages = free_pages;
+    first_hint = LOW_RESERVED_PAGES;
     /* 内核自身、UEFI 引导信息/内存映射、内核栈所在页都由 UEFI 标为 LoaderData，
        这里再显式扣掉内核镜像区间，双保险。 */
-    for (uint64_t p = bi->kernel_phys_start / 0x1000;
-         p <= bi->kernel_phys_end / 0x1000; ++p) {
+    /* 区间为 [start, end)，end 向上取整后不再属于内核镜像；
+       用 <= 会多清一页相邻的 conventional RAM。 */
+    uint64_t klo = bi->kernel_phys_start / 0x1000;
+    uint64_t khi = (bi->kernel_phys_end + 0xfff) / 0x1000;
+    for (uint64_t p = klo; p < khi; ++p) {
         if (p < MAX_PAGES && bit_get(p)) { bit_clr(p); --free_pages; }
     }
     console_puts("pmm: ");
@@ -70,7 +80,12 @@ void pmm_free(void *ptr, uint64_t pages)
     for (uint64_t k = 0; k < pages && p + k < MAX_PAGES; ++k) {
         if (!bit_get(p + k)) { bit_set(p + k); ++free_pages; }
     }
-    if (p < first_hint) first_hint = p;
+    if (p >= LOW_RESERVED_PAGES && p < first_hint) first_hint = p;
 }
 
 uint64_t pmm_free_count(void) { return free_pages; }
+uint64_t pmm_first_hint(void) { return first_hint; }
+int pmm_is_free(uint64_t page)
+{
+    return page < MAX_PAGES ? bit_get(page) : 0;
+}
