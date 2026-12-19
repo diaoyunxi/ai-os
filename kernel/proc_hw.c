@@ -78,9 +78,20 @@ uint64_t proc_hw_cr2(void)
 
 void proc_hw_enable_simd(void)
 {
+    /* QEMU 默认 qemu64 与部分老 CPU 没有 XSAVE/AVX。无 XSAVE 时写
+       CR4.OSXSAVE 会 #GP、xsetbv 会 #UD，直接把内核启动卡死。
+       SSE2 是 x86-64 基线，无需 XSAVE 即可在 ring3 使用。 */
+    uint32_t a = 0, b = 0, c = 0, d = 0;
+    __asm__ volatile("cpuid" : "=a"(a), "=b"(b), "=c"(c), "=d"(d)
+                     : "a"(1u), "c"(0u));
+    const uint32_t CPUID_XSAVE = 1u << 26;
+    const uint32_t CPUID_AVX   = 1u << 28;
+    if (!(c & CPUID_XSAVE)) return;
+
     uint64_t cr4 = read_cr4();
     if (!(cr4 & CR4_OSXSAVE)) write_cr4(cr4 | CR4_OSXSAVE);
-    if (read_cr4() & CR4_OSXSAVE) xsetbv(0, XCR0_X87 | XCR0_SSE | XCR0_AVX);
+    if (read_cr4() & CR4_OSXSAVE)
+        xsetbv(0, XCR0_X87 | XCR0_SSE | ((c & CPUID_AVX) ? XCR0_AVX : 0));
 }
 
 uint64_t proc_hw_xcr0(void)
@@ -109,7 +120,7 @@ void proc_hw_kernel_init(void)
     g_tss.rsp0 = g_idle_rsp0;
     g_tss.iomap_base = sizeof(g_tss);
     syscall_set_kernel_rsp(g_idle_rsp0);
-    console_puts("proc: TSS.RSP0=0x"); console_put_hex(g_tss.rsp0);
+    console_puts("proc: TSS.RSP0="); console_put_hex(g_tss.rsp0);
     console_puts(" ltr=0x"); console_put_hex(TSS_SEL);
     console_puts("\n");
 }
