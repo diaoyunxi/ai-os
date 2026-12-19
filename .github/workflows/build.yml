@@ -46,17 +46,17 @@ jobs:
 
       - name: Network + WiFi + filesystem tests
         run: |
-          set -x
-          make test-net
-          make test-wifi
-          make test-wifi-flow
-          make test-fs
-          make test-shell
-          make test-persist
-          make test-proc
-          make test-usercall
-          make test-gguf
-          make test-efi
+          for t in test-net test-wifi test-wifi-flow test-fs test-shell \
+                   test-persist test-proc test-usercall test-gguf test-efi; do
+            echo "::group::$t"
+            if make "$t"; then
+              echo "::endgroup::"
+            else
+              echo "::error::make $t failed"
+              echo "::endgroup::"
+              exit 1
+            fi
+          done
 
       - name: Build model volume (real GGUF on a second FAT32 disk)
         run: |
