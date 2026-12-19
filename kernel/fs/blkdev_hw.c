@@ -181,7 +181,7 @@ static int ata_probe_one(uint16_t base, uint16_t ctrl, uint8_t slave)
     int r = blkdev_register(name, sectors, 512, ata_read, ata_write, a);
     if (r >= 0) {
         console_puts("ata: "); console_puts(name);
-        console_puts(" io=0x"); console_put_hex(base);
+        console_puts(" io="); console_put_hex(base);
         console_puts(slave ? " slave" : " master");
         console_puts(" lba48="); console_put_u64((uint64_t)a->lba48);
         console_puts(" sectors="); console_put_u64(sectors);
@@ -393,7 +393,7 @@ static int ahci_pci_probe(struct pci_dev *d, void *ctx)
         if (r >= 0) {
             console_puts("ahci: "); console_puts(name);
             console_puts(" port="); console_put_u64((uint64_t)i);
-            console_puts(" sig=0x"); console_put_hex(ahci.ports[i].sig);
+            console_puts(" sig="); console_put_hex(ahci.ports[i].sig);
             console_puts(" sectors="); console_put_u64(sectors);
             console_puts("\n");
         }

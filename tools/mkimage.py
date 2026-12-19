@@ -40,6 +40,45 @@ def dirent(name, attr, first_cluster, size):
                        first_cluster & 0xffff, size)
 
 
+def short_display(short11):
+    """8.3 短名还原成规范显示名（NTRes=0 时与 LFN 比较）"""
+    stem = short11[:8].decode('ascii').rstrip()
+    ext = short11[8:11].decode('ascii').rstrip()
+    return stem + ('.' + ext if ext else '')
+
+
+def lfn_checksum(short11):
+    s = 0
+    for b in short11:
+        s = (((s & 1) << 7) + (s >> 1) + b) & 0xff
+    return s
+
+
+def lfn_entries(name, short11):
+    """为超过 8.3 的文件名生成 FAT LFN 目录项（倒序，紧挨短名项之前）。"""
+    units = [ord(c) for c in name]
+    units.append(0x0000)                       # 终止符
+    while len(units) % 13:
+        units.append(0xffff)                   # 填充
+    n = len(units) // 13
+    cks = lfn_checksum(short11)
+    out = []
+    for i in range(n, 0, -1):
+        chunk = units[(i - 1) * 13:i * 13]
+        e = bytearray(32)
+        e[0] = i | (0x40 if i == n else 0)
+        for j, u in enumerate(chunk[0:5]):
+            struct.pack_into('<H', e, 1 + 2 * j, u)
+        e[11] = 0x0f                          # ATTR_LFN
+        e[13] = cks
+        for j, u in enumerate(chunk[5:11]):
+            struct.pack_into('<H', e, 14 + 2 * j, u)
+        for j, u in enumerate(chunk[11:13]):
+            struct.pack_into('<H', e, 28 + 2 * j, u)
+        out.append(bytes(e))
+    return out
+
+
 class Fat32:
     def __init__(self, size_mib, hidden_sectors=0):
         self.hidden_sectors = hidden_sectors
@@ -97,8 +136,10 @@ class Fat32:
             out += dirent(b'..         ', 0x10, 0 if parent == 2 else parent, 0)
         else:
             out += dirent(b'AIOS       ', 0x08, 0, 0)   # 卷标，需与 BS_VolLab 一致
-        for name, attr, first, size in entries:
-            out += dirent(name, attr, first, size)
+        for longname, short, attr, first, size in entries:
+            if longname and longname.upper() != short_display(short):
+                out += b''.join(lfn_entries(longname, short))
+            out += dirent(short, attr, first, size)
         self.write_chain(cluster, bytes(out))
 
     def finalize(self):
@@ -160,14 +201,14 @@ def populate(img, node, cluster, parent=None):
     entries = []
     for name, child in node['dirs'].items():
         c = img.alloc()
-        entries.append((name83(name), 0x10, c, 0))
+        entries.append((name, name83(name), 0x10, c, 0))
         populate(img, child, c, cluster)
     for name, host in node['files']:
         with open(host, 'rb') as f:
             data = f.read()
         c = img.alloc()
         img.write_chain(c, data)
-        entries.append((name83(name), 0x20, c, len(data)))
+        entries.append((name, name83(name), 0x20, c, len(data)))
     img.write_dir(cluster, entries, parent)
 
 

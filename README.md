@@ -421,3 +421,11 @@ CI 的 QEMU/OVMF 冒烟则停在固件侧：BdsDxe 打印
 - **PCI 多功能设备**：`pci_scan` 原先只扫 func 0，而 QEMU 的 PIIX3/4 IDE
   控制器位于 `00:01.1`，所以磁盘驱动完全没被调用（`fs: devices=0`）。
   现在按 header type 的多功能位扫描 func 0..7，ATA PIO 路径在 QEMU 上真正可用。
+
+### 自动推理探针与长文件名
+
+- `tools/mkimage.py` 现在会为不符合 8.3 的名字生成 FAT LFN 目录项
+  （含标准短名校验和），此前 `TINY.GGUF` 被截断成 `TINY.GGU`，
+  内核 `fs_stat("1:/TINY.GGUF")` 找不到文件，开机自动推理探针静默跳过。
+  `make test-lfn` 用真实内核 FS 驱动验证长名的 stat/list/read。
+- 清理内核日志里重复的 `0x` 前缀，`fault_addr` 等诊断信息不再出现 `0x0x...`。

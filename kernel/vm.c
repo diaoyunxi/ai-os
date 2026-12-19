@@ -94,7 +94,7 @@ void vm_init(const struct ai_boot_info *bi)
 
     vm_hw_enable_nxe_wp();                 /* EFER.NXE + CR0.WP */
     vm_hw_write_cr3(g_kernel_cr3);
-    console_puts("vm: kernel cr3=0x"); console_put_hex(g_kernel_cr3);
+    console_puts("vm: kernel cr3="); console_put_hex(g_kernel_cr3);
     console_puts(" NXE/WP on, supervisor-only direct map 0-4GiB\n");
 }
 

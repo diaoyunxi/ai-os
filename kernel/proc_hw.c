@@ -121,7 +121,7 @@ void proc_hw_kernel_init(void)
     g_tss.iomap_base = sizeof(g_tss);
     syscall_set_kernel_rsp(g_idle_rsp0);
     console_puts("proc: TSS.RSP0="); console_put_hex(g_tss.rsp0);
-    console_puts(" ltr=0x"); console_put_hex(TSS_SEL);
+    console_puts(" ltr="); console_put_hex(TSS_SEL);
     console_puts("\n");
 }
 

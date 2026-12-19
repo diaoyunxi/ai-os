@@ -157,9 +157,9 @@ int proc_spawn_elf(const char *name, const void *data, uint64_t size)
     p->quantum = PROC_QUANTUM;
     console_puts("proc: spawn pid="); console_put_u64((uint64_t)p->pid);
     console_puts(" "); console_puts(p->name);
-    console_puts(" entry=0x"); console_put_hex(p->entry);
-    console_puts(" cr3=0x"); console_put_hex(p->vm->cr3);
-    console_puts(" brk=0x"); console_put_hex(p->brk);
+    console_puts(" entry="); console_put_hex(p->entry);
+    console_puts(" cr3="); console_put_hex(p->vm->cr3);
+    console_puts(" brk="); console_put_hex(p->brk);
     console_puts("\n");
     return p->pid;
 
@@ -253,9 +253,9 @@ int proc_on_exception(uint64_t vector, uint64_t frame_rsp)
     console_puts("proc: pid=");
     console_put_u64(g_cur ? (uint64_t)g_cur->pid : 0);
     console_puts(" killed by exception vector "); console_put_u64(vector);
-    console_puts(" rip=0x"); console_put_hex(f->rip);
+    console_puts(" rip="); console_put_hex(f->rip);
     if (vector == 14) {
-        console_puts(" fault_addr=0x"); console_put_hex(proc_hw_cr2());
+        console_puts(" fault_addr="); console_put_hex(proc_hw_cr2());
     }
     console_puts(" (fault stayed inside its address space)\n");
     proc_exit_current(128 + (int)vector);
@@ -326,14 +326,14 @@ void proc_list(void)
 
 void proc_mem_info(void)
 {
-    console_puts("memory: kernel_cr3=0x"); console_put_hex(vm_kernel_cr3());
-    console_puts(" current_cr3=0x");
+    console_puts("memory: kernel_cr3="); console_put_hex(vm_kernel_cr3());
+    console_puts(" current_cr3=");
     console_put_hex(g_cur && g_cur->vm ? g_cur->vm->cr3 : vm_kernel_cr3());
     console_puts("\n  free_pages="); console_put_u64(pmm_free_count());
     console_puts("  quantum="); console_put_u64((uint64_t)(g_cur ? g_cur->quantum : 0));
     if (g_cur && g_cur->vm) {
         console_puts("  user_pages="); console_put_u64(g_cur->vm->maps);
-        console_puts("  brk=0x"); console_put_hex(g_cur->brk);
+        console_puts("  brk="); console_put_hex(g_cur->brk);
     }
     console_puts("\n  NXE=on WP=on  kernel map U/S=0  user pages U/S=1\n");
 }

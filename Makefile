@@ -171,6 +171,18 @@ test-vm-fallback:
 		kernel/vm.c -o $(BUILD)/test_vm_fallback
 	$(BUILD)/test_vm_fallback
 
+# FAT 长文件名回归（真实内核 FS 驱动 + mkimage.py 生成的 LFN 目录项）
+test-lfn:
+	$(PYTHON) tools/mkimage.py $(BUILD)/lfn.img --size 64 --no-gpt \
+		--data /TINY.GGUF "tiny-gguf-placeholder" \
+		--data /LONG_NAME_TEST.TXT "hello from LFN test"
+	$(CC) -O1 -g -std=gnu11 -Wall -Wextra -Wno-unused-parameter \
+		-I include -I kernel -I kernel/fs \
+		tools/test_lfn.c kernel/fs/blkdev.c kernel/fs/vfs.c \
+		kernel/fs/fat.c kernel/fs/ext.c kernel/fs/ntfs.c \
+		-o $(BUILD)/test_lfn
+	$(BUILD)/test_lfn $(BUILD)/lfn.img
+
 # 进程隔离测试：真实 vm.c/proc.c 的页表权限、ELF 加载、调度轮转、异常隔离
 test-proc:
 	$(CC) -O1 -g -std=gnu11 -Wall -Wextra -Wno-unused-parameter \

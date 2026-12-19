@@ -232,7 +232,7 @@ int rtl8139_init(void)
     g_netdev = &the_dev;
 
     irq_register(priv.irq, rtl_isr);
-    console_puts("rtl8139: io=0x");
+    console_puts("rtl8139: io=");
     console_put_hex(priv.iobase);
     console_puts(" irq=");
     console_put_u64(priv.irq);
