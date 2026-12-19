@@ -270,6 +270,8 @@ int main(void)
     /* ---- 内置隔离自检程序 ---- */
     CHECK(proc_isolation_selftest() == 0, "built-in ring3 isolation probes constructed");
     CHECK(proc_count() == 2, "isolation selftest spawns probe_ok and probe_bad");
+    CHECK(proc_embryo_guard_selftest() == 0,
+          "half-built EMBRYO / incomplete READY slots never enter scheduler");
 
     /* ---- 挂起帧与 syscall 内核栈冲突回归 ----
        进程内核栈同时是 TSS.RSP0/syscall 栈；挂起帧若原地留在栈上，

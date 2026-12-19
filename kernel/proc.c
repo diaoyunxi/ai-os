@@ -44,7 +44,8 @@ int proc_count(void)
 {
     int n = 0;
     for (int i = 0; i < PROC_MAX; ++i)
-        if (procs[i].state != PROC_UNUSED && procs[i].state != PROC_ZOMBIE) ++n;
+        if (procs[i].state != PROC_UNUSED && procs[i].state != PROC_ZOMBIE &&
+            procs[i].state != PROC_EMBRYO) ++n;
     return n;
 }
 
@@ -149,7 +150,7 @@ int proc_spawn_elf(const char *name, const void *data, uint64_t size)
     if (!p) return -1;
     memzero(p, sizeof(*p));
     p->pid = g_next_pid++;
-    p->state = PROC_READY;
+    p->state = PROC_EMBRYO;
     sname(p->name, name[0] ? name : "user", PROC_NAME);
     p->vm = vm_space_create();
     p->kstack = pmm_alloc(PROC_KSTACK / VM_PAGE);
@@ -159,6 +160,7 @@ int proc_spawn_elf(const char *name, const void *data, uint64_t size)
         alloc_user_stack(p)) goto fail;
     build_frame(p, eh->entry);
     p->quantum = PROC_QUANTUM;
+    p->state = PROC_READY;          /* 资源齐备后才允许调度器选中 */
     console_puts("proc: spawn pid="); console_put_u64((uint64_t)p->pid);
     console_puts(" "); console_puts(p->name);
     console_puts(" entry="); console_put_hex(p->entry);
@@ -196,7 +198,11 @@ static struct proc *pick_next(void)
 {
     for (int k = 0; k < PROC_MAX; ++k) {
         int i = (g_rr + k) % PROC_MAX;
-        if (procs[i].state == PROC_READY) { g_rr = (i + 1) % PROC_MAX; return &procs[i]; }
+        if (procs[i].state == PROC_READY && procs[i].vm &&
+            procs[i].kstack_top && procs[i].frame) {
+            g_rr = (i + 1) % PROC_MAX;
+            return &procs[i];
+        }
     }
     return (struct proc *)0;
 }
@@ -319,6 +325,7 @@ static const char *state_name(int s)
 {
     switch (s) {
     case PROC_READY: return "READY";
+    case PROC_EMBRYO: return "EMBRYO";
     case PROC_RUNNING: return "RUNNING";
     case PROC_ZOMBIE: return "ZOMBIE";
     default: return "-";
@@ -438,4 +445,38 @@ int proc_isolation_selftest(void)
     console_put_u64((uint64_t)(p2 < 0 ? 0 : p2));
     console_puts(" (expect: USER A OK, then #PF kills only probe_bad)\n");
     return (p1 > 0 && p2 > 0) ? 0 : -1;
+}
+
+/* host 回归：模拟 spawn 中途的半成品槽，确认调度器绝不选中它。
+   实机对应路径：PIT IRQ0 在 proc_spawn_elf 的数百次页分配之间到达。 */
+int proc_embryo_guard_selftest(void)
+{
+    struct proc *p = slot_alloc();
+    if (!p) return -1;
+    /* 临时冻结其它 READY 进程，让 pick_next 只能看到我们的半成品槽 */
+    int saved_state[PROC_MAX];
+    for (int i = 0; i < PROC_MAX; ++i) {
+        saved_state[i] = procs[i].state;
+        if (procs[i].state == PROC_READY) procs[i].state = PROC_EMBRYO;
+    }
+    struct proc *saved_cur = g_cur;
+    uint64_t saved_idle = g_idle_frame;
+    g_cur = (struct proc *)0;
+    g_idle_frame = 0xabc000;
+
+    p->pid = 9999;
+    p->state = PROC_EMBRYO;
+    sched_frame(0xabc000);
+    int ok = (proc_current() != p) && proc_current() == (struct proc *)0;
+
+    /* 即便状态被误写成 READY，资源未齐也不得进入调度 */
+    p->state = PROC_READY;
+    sched_frame(0xabc000);
+    ok = ok && (proc_current() != p);
+
+    p->state = PROC_UNUSED;
+    g_cur = saved_cur;
+    g_idle_frame = saved_idle;
+    for (int i = 0; i < PROC_MAX; ++i) procs[i].state = saved_state[i];
+    return ok ? 0 : -1;
 }

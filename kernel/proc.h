@@ -21,7 +21,13 @@
 #define PROC_CS3        0x1bULL
 #define PROC_SS3        0x23ULL
 
-enum proc_state { PROC_UNUSED = 0, PROC_READY, PROC_RUNNING, PROC_ZOMBIE };
+/* PROC_EMBRYO：正在分配页表/内核栈/ELF 段的半成品，绝不可被调度器选中。
+   spawn 一个 186 KiB ELF 的窗口里有数百次页分配，PIT 中断会在其中到达；
+   若此时该槽已是 PROC_READY，调度器会拿未初始化的 vm->cr3 / kstack_top /
+   frame 去切换，iretq 读到栈上垃圾，随机表现为 #GP(0x10)、内核态 #PF 或
+   探针无输出。资源齐备后由 spawn 末尾原子地改成 PROC_READY。 */
+enum proc_state { PROC_UNUSED = 0, PROC_READY, PROC_RUNNING, PROC_ZOMBIE,
+                  PROC_EMBRYO = 4 };
 
 /* 与 idt.S 的 irq_common 栈布局严格一致（低地址 -> 高地址，21 项） */
 struct trap_frame {
@@ -60,6 +66,7 @@ int      proc_count(void);
 void     proc_list(void);             /* CLI: ps */
 void     proc_mem_info(void);         /* CLI: mem */
 int      proc_isolation_selftest(void);
+int      proc_embryo_guard_selftest(void);
 
 /* 调度器：由 irq_dispatch 在 IRQ0 传入当前中断帧 rsp；返回 0 表示不切换，
    否则返回下一个进程保存好的中断帧 rsp（汇编据此换栈后 iretq） */
