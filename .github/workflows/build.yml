@@ -163,16 +163,18 @@ jobs:
             # OVMF 自动生成的 Boot0002 是短设备路径（HD 结尾、无 MEDIA_FILEPATH_DP），
             # LoadImage(BootPolicy=TRUE) 会返回 EFI_UNSUPPORTED。用 virt-fw-vars
             # 往 VARS 注入一个带 \EFI\BOOT\BOOTX64.EFI 文件路径的启动项。
-            python3 -m pip install --quiet --user virt-firmware || true
+            python3 -m pip install --quiet --target build/pydeps virt-firmware || true
             VFW="$(python3 -c 'import site; print(site.getuserbase())')/bin/virt-fw-vars"
+            if [[ ! -x "$VFW" ]]; then VFW="build/pydeps/bin/virt-fw-vars"; fi
             if [[ -x "$VFW" ]]; then
               # 纯 FilePath 启动项与 OVMF 的短 HD 启动项都会让 LoadImage 返回
               # EFI_UNSUPPORTED；这里把 OVMF 探测出的硬件路径补全为
               # PciRoot/.../HD(1,GPT,...)/\EFI\BOOT\BOOTX64.EFI 的完整路径。
-              PYTHONPATH="$(python3 -c 'import site; print(site.getusersitepackages())')" \
+              PYTHONPATH=build/pydeps \
                 python3 tools/inject_boot_entry.py build/OVMF_VARS.fd \
                 > build/vars.txt 2> build/vars.err || true
               cat build/vars.err
+              while IFS= read -r line; do echo "::notice::varerr: $line"; done < <(head -20 build/vars.err)
               "$VFW" -i build/OVMF_VARS.fd -p >> build/vars.txt 2>> build/vars.err || true
               echo "::notice::OVMF vars after boot entry injection:"
               while IFS= read -r line; do echo "::notice::vars: $line"; done < <(head -40 build/vars.txt)
