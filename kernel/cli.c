@@ -17,6 +17,7 @@
 #include "settings.h"
 #include "console.h"
 #include "shell.h"
+#include "proc.h"
 #include "net/netdev.h"
 
 #define LINE_MAX 200
@@ -86,6 +87,10 @@ static void cmd_help(void)
         "  rm <卷>:/文件  /  fsstat      删除 / 查看文件信息\n"
         "  fstest                       文件系统自检\n"
         "  persist                      持久化状态与启动介质\n"
+        "  ps / mem                     进程列表 / 页表与内存状态\n"
+        "  exec <卷>:/程序.elf          加载用户态 ELF 为独立 ring3 进程\n"
+        "  kill <pid>                   终止进程\n"
+        "  isolation                    隔离自检（越界进程被 #PF 单独杀死）\n"
         "aish (仿 zsh): 历史 ↑↓ / !! / !n / ^旧^新, Tab 补全, 变量 $?,\n"
         "  别名 alias, 管道 |, 重定向 > >>, && || ;, 通配符, cd/pwd, source\n");
 }
@@ -367,6 +372,31 @@ int cli_execute(const char *argv[], int argc)
             cli_print(persist_flush() ? "persist: 日志已落盘\n" : "persist: 无待写日志\n");
         }
     }
+    else if (eq(argv[0], "ps"))       proc_list();
+    else if (eq(argv[0], "mem"))      proc_mem_info();
+    else if (eq(argv[0], "kill"))     {
+        if (argc < 2) { cli_print("用法: kill <pid>\n"); return 1; }
+        int pid = 0;
+        for (const char *q = argv[1]; *q >= '0' && *q <= '9'; ++q)
+            pid = pid * 10 + (*q - '0');
+        if (proc_kill(pid)) cli_print("kill: 未找到该进程\n");
+        else cli_print("kill: 已终止\n");
+    }
+    else if (eq(argv[0], "exec"))     {
+        if (argc < 2) { cli_print("用法: exec <卷>:/程序.elf\n"); return 1; }
+        static uint8_t elf[262144];
+        uint32_t got = 0;
+        if (fs_read_file(argv[1], elf, sizeof(elf), &got)) {
+            cli_print("exec: 读取失败（路径示例: exec 0:/HELLO.ELF）\n"); return 1;
+        }
+        int pid = proc_spawn_elf(argv[1], elf, got);
+        if (pid < 0) cli_print("exec: 加载失败（非法 ELF / 地址越界 / 内存不足）\n");
+        else { cli_print("exec: 进程已创建，等待时钟调度\n"); }
+    }
+    else if (eq(argv[0], "isolation")) {
+        cli_print(proc_isolation_selftest() ? "isolation: 创建失败\n"
+                                            : "isolation: 自检已启动\n");
+    }
     else if (eq(argv[0], "selftest"))  wifi_selftest();
     else {
         cli_print("aish: unknown command: "); cli_print(argv[0]);
@@ -444,5 +474,8 @@ void cli_init(const struct ai_boot_info *bi)
         wifi_connect(settings_get()->wifi_ssid, settings_get()->wifi_psk);
         for (int i = 0; i < 10; ++i) wifi_poll();
     }
+    /* 每次启动自动做一次真实 ring3 隔离自检（串口可验证） */
+    cli_print("proc: boot isolation selftest starting\n");
+    proc_isolation_selftest();
     shell_init();
 }

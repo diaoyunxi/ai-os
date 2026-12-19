@@ -1,4 +1,6 @@
-/* AI OS 中断入口：16 个 IRQ + 异常，统一保存寄存器后交给 irq_dispatch */
+/* AI OS 中断入口：16 个 IRQ + 异常，统一保存寄存器后交给 irq_dispatch。
+ * irq_dispatch 返回新进程保存好的中断帧 rsp（0 表示不切换），汇编据此换栈后
+ * iretq 到另一个地址空间，实现抢占式进程切换。 */
     .code64
     .section .text
 
@@ -33,10 +35,15 @@ irq_common:
     pushq %rbx
     pushq %rax
     movq 120(%rsp), %rdi        /* 向量号（15 个 push 之后） */
+    movq %rsp, %rsi             /* 当前中断帧 rsp（指向 rax 槽） */
     subq $8, %rsp               /* 保证 call 进入 C 时 rsp % 16 == 8 */
     cld
     call irq_dispatch
     addq $8, %rsp
+    testq %rax, %rax            /* 非 0 = 调度器选出了新进程 */
+    jz 1f
+    movq %rax, %rsp
+1:
     popq %rax
     popq %rbx
     popq %rcx

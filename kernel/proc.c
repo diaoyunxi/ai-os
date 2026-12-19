@@ -1,0 +1,417 @@
+/* ==========================================================================
+ * AI OS 进程管理：ELF64 用户态加载器 + 抢占式轮转调度 + 隔离边界检查
+ * 本文件不直接触碰特权寄存器（全部经 proc_hw.c），因此可被 host 测试编译。
+ * ========================================================================== */
+#include <stdint.h>
+#include <ai/elf64.h>
+#include <ai/boot_info.h>
+#include "proc.h"
+#include "vm.h"
+#include "pmm.h"
+#include "console.h"
+
+static struct proc procs[PROC_MAX];
+static struct proc *g_cur;              /* NULL = 内核 idle */
+static uint64_t     g_idle_frame;
+static int          g_next_pid = 1;
+static int          g_rr;
+
+static void memzero(void *p, uint64_t n)
+{ uint8_t *a = p; for (uint64_t i = 0; i < n; ++i) a[i] = 0; }
+static void memcopy(void *d, const void *s, uint64_t n)
+{ uint8_t *a = d; const uint8_t *b = s; for (uint64_t i = 0; i < n; ++i) a[i] = b[i]; }
+static void sname(char *d, const char *s, uint32_t cap)
+{ uint32_t n = 0; for (; s[n] && n + 1 < cap; ++n) d[n] = s[n]; d[n] = 0; }
+
+void proc_init(const struct ai_boot_info *bi)
+{
+    vm_init(bi);
+    proc_hw_kernel_init();
+    memzero(procs, sizeof(procs));
+    g_cur = (struct proc *)0;
+    g_idle_frame = 0;
+    g_next_pid = 1;
+    g_rr = 0;
+    console_puts("proc: ring3 isolation ready, 4-level paging + TSS.RSP0 + NX/WP\n");
+}
+
+struct proc *proc_current(void) { return g_cur; }
+int proc_count(void)
+{
+    int n = 0;
+    for (int i = 0; i < PROC_MAX; ++i)
+        if (procs[i].state != PROC_UNUSED && procs[i].state != PROC_ZOMBIE) ++n;
+    return n;
+}
+
+static struct proc *slot_alloc(void)
+{
+    for (int i = 0; i < PROC_MAX; ++i)
+        if (procs[i].state == PROC_UNUSED) return &procs[i];
+    return (struct proc *)0;
+}
+
+/* ---------------- ELF64 用户态加载 ---------------- */
+static int load_segments(struct proc *p, const uint8_t *elf, uint64_t size)
+{
+    const struct elf64_ehdr *eh = (const struct elf64_ehdr *)elf;
+    uint64_t highest = VM_USER_MIN;
+    for (uint16_t i = 0; i < eh->phnum; ++i) {
+        const struct elf64_phdr *ph = (const struct elf64_phdr *)
+            (elf + eh->phoff + (uint64_t)i * eh->phentsize);
+        if (ph->type != PT_LOAD || !ph->memsz) continue;
+        if (ph->filesz > ph->memsz || ph->offset + ph->filesz > size) return -1;
+        uint64_t va0 = ph->vaddr & ~0xfffULL;
+        uint64_t va1 = (ph->vaddr + ph->memsz + 0xfff) & ~0xfffULL;
+        if (va0 < VM_USER_MIN || va1 > VM_USER_MAX) return -1;
+        uint32_t f = VM_U;
+        if (ph->flags & 2) f |= VM_W;        /* PF_W */
+        if (ph->flags & 1) f |= VM_X;        /* PF_X -> 清 NX */
+        for (uint64_t va = va0; va < va1; va += VM_PAGE) {
+            void *pa = pmm_alloc(1);
+            if (!pa) return -1;
+            uint64_t off = (va < ph->vaddr) ? 0 : (va - ph->vaddr);
+            uint64_t file_at = ph->offset + off;
+            if (file_at < ph->offset + ph->filesz) {
+                uint64_t avail = ph->offset + ph->filesz - file_at;
+                uint64_t n = avail > VM_PAGE ? VM_PAGE : avail;
+                uint64_t skip = ph->vaddr - va0;
+                if (n > skip) memcopy((uint8_t *)pa + skip, elf + file_at, n - skip);
+            }
+            if (vm_map(p->vm, va, (uint64_t)(uintptr_t)pa, f)) {
+                pmm_free(pa, 1);
+                return -1;
+            }
+        }
+        if (va1 > highest) highest = va1;
+    }
+    p->brk_start = p->brk = highest;
+    return 0;
+}
+
+static int alloc_user_stack(struct proc *p)
+{
+    p->ustack_top = PROC_USTACK_TOP;
+    for (uint64_t va = p->ustack_top - PROC_USTACK; va < p->ustack_top; va += VM_PAGE) {
+        void *pa = pmm_alloc(1);
+        if (!pa) return -1;
+        if (vm_map(p->vm, va, (uint64_t)(uintptr_t)pa, VM_U | VM_W)) {
+            pmm_free(pa, 1);
+            return -1;
+        }
+    }
+    /* SysV 入口栈：argc=0, argv=NULL，rsp 16 字节对齐。
+       经 vm_lookup 拿物理页再写（恒等映射下 pa 即指针），避免依赖当前 CR3 */
+    uint64_t pa = 0; uint32_t fl = 0;
+    if (vm_lookup(p->vm, p->ustack_top - VM_PAGE, &pa, &fl)) return -1;
+    uint64_t *top = (uint64_t *)(uintptr_t)(pa + VM_PAGE - 16);
+    top[0] = 0; top[1] = 0;
+    return 0;
+}
+
+/* 构造与 idt.S 恢复段一致的中断帧；frame 必须 16 对齐 +8（SysV call 对齐） */
+static void build_frame(struct proc *p, uint64_t entry)
+{
+    uint64_t frame = (p->kstack_top - sizeof(struct trap_frame) - 8) & ~0xfULL;
+    frame += 8;
+    struct trap_frame *f = (struct trap_frame *)(uintptr_t)frame;
+    memzero(f, sizeof(*f));
+    f->rip = entry;
+    f->cs = PROC_CS3;
+    f->ss = PROC_SS3;
+    f->rflags = 0x202u;                  /* IF=1，返回 ring3 后开中断 */
+    f->rsp = p->ustack_top - 16;
+    f->vector = 32;                      /* 伪 IRQ0，便于诊断 */
+    p->entry = entry;
+    p->frame = frame;
+}
+
+int proc_spawn_elf(const char *name, const void *data, uint64_t size)
+{
+    if (!data || size < sizeof(struct elf64_ehdr)) return -1;
+    const struct elf64_ehdr *eh = (const struct elf64_ehdr *)data;
+    if (eh->ident[0] != 0x7f || eh->ident[1] != 'E' || eh->ident[2] != 'L' ||
+        eh->ident[3] != 'F' || eh->ident[4] != ELFCLASS64 ||
+        eh->ident[5] != ELFDATA2LSB || eh->type != ET_EXEC ||
+        eh->machine != EM_X86_64 || eh->phentsize != sizeof(struct elf64_phdr) ||
+        eh->phnum == 0 || eh->phnum > 16 ||
+        eh->phoff + (uint64_t)eh->phnum * eh->phentsize > size) return -1;
+
+    struct proc *p = slot_alloc();
+    if (!p) return -1;
+    memzero(p, sizeof(*p));
+    p->pid = g_next_pid++;
+    p->state = PROC_READY;
+    sname(p->name, name[0] ? name : "user", PROC_NAME);
+    p->vm = vm_space_create();
+    p->kstack = pmm_alloc(PROC_KSTACK / VM_PAGE);
+    if (!p->vm || !p->kstack) goto fail;
+    p->kstack_top = (uint64_t)(uintptr_t)p->kstack + PROC_KSTACK;
+    if (load_segments(p, (const uint8_t *)data, size) ||
+        alloc_user_stack(p)) goto fail;
+    build_frame(p, eh->entry);
+    p->quantum = PROC_QUANTUM;
+    console_puts("proc: spawn pid="); console_put_u64((uint64_t)p->pid);
+    console_puts(" "); console_puts(p->name);
+    console_puts(" entry=0x"); console_put_hex(p->entry);
+    console_puts(" cr3=0x"); console_put_hex(p->vm->cr3);
+    console_puts(" brk=0x"); console_put_hex(p->brk);
+    console_puts("\n");
+    return p->pid;
+
+fail:
+    console_puts("proc: spawn failed (bad ELF / out of memory / illegal vaddr)\n");
+    if (p->vm) vm_space_destroy(p->vm);
+    if (p->kstack) pmm_free(p->kstack, PROC_KSTACK / VM_PAGE);
+    memzero(p, sizeof(*p));
+    return -1;
+}
+
+/* ---------------- 调度器 ---------------- */
+/* 回收已退出进程的页表与内核栈；仍被本次中断帧占用的栈必须延迟回收 */
+static void reap_zombies(uint64_t active_frame)
+{
+    for (int i = 0; i < PROC_MAX; ++i) {
+        struct proc *p = &procs[i];
+        if (p->state != PROC_ZOMBIE || p == g_cur) continue;
+        if (p->kstack && active_frame >= (uint64_t)(uintptr_t)p->kstack &&
+            active_frame < p->kstack_top) continue;
+        console_puts("proc: reap pid="); console_put_u64((uint64_t)p->pid);
+        console_puts("\n");
+        if (p->vm) vm_space_destroy(p->vm);
+        if (p->kstack) pmm_free(p->kstack, PROC_KSTACK / VM_PAGE);
+        memzero(p, sizeof(*p));
+    }
+}
+
+static struct proc *pick_next(void)
+{
+    for (int k = 0; k < PROC_MAX; ++k) {
+        int i = (g_rr + k) % PROC_MAX;
+        if (procs[i].state == PROC_READY) { g_rr = (i + 1) % PROC_MAX; return &procs[i]; }
+    }
+    return (struct proc *)0;
+}
+
+uint64_t sched_frame(uint64_t frame_rsp)
+{
+    if (!g_cur) {
+        g_idle_frame = frame_rsp;                 /* 保存内核 idle 的中断帧 */
+    } else {
+        g_cur->frame = frame_rsp;
+        if (g_cur->state == PROC_RUNNING && --g_cur->quantum > 0) return 0;
+        if (g_cur->state == PROC_RUNNING) g_cur->state = PROC_READY;
+    }
+    struct proc *next = pick_next();
+    if (!next) {
+        g_cur = (struct proc *)0;
+        proc_hw_enter_idle();
+        reap_zombies(frame_rsp);
+        return g_idle_frame ? g_idle_frame : 0;
+    }
+    g_cur = next;
+    next->state = PROC_RUNNING;
+    next->quantum = PROC_QUANTUM;
+    ++next->switches;
+    proc_hw_activate(next);
+    reap_zombies(frame_rsp);
+    return next->frame;
+}
+
+void proc_exit_current(int status)
+{
+    if (!g_cur) return;
+    console_puts("proc: pid="); console_put_u64((uint64_t)g_cur->pid);
+    console_puts(" exit("); console_put_u64((uint64_t)(uint32_t)status);
+    console_puts(")\n");
+    g_cur->state = PROC_ZOMBIE;
+    g_cur->exit_code = status;
+    g_cur->quantum = 0;
+}
+
+int proc_kill(int pid)
+{
+    for (int i = 0; i < PROC_MAX; ++i)
+        if (procs[i].pid == pid && procs[i].state != PROC_UNUSED &&
+            procs[i].state != PROC_ZOMBIE) {
+            if (&procs[i] == g_cur) { proc_exit_current(137); proc_hw_idle_wait(); }
+            else { procs[i].state = PROC_ZOMBIE; procs[i].exit_code = 137; }
+            return 0;
+        }
+    return -1;
+}
+
+int proc_on_exception(uint64_t vector, uint64_t frame_rsp)
+{
+    struct trap_frame *f = (struct trap_frame *)(uintptr_t)frame_rsp;
+    if (!f || (f->cs & 3) != 3) return 0;        /* 内核态异常 -> 交由 irq 停机 */
+    if (vector != 14 && vector != 13 && vector != 6 && vector != 8) return 0;
+    console_puts("proc: pid=");
+    console_put_u64(g_cur ? (uint64_t)g_cur->pid : 0);
+    console_puts(" killed by exception vector "); console_put_u64(vector);
+    console_puts(" rip=0x"); console_put_hex(f->rip);
+    if (vector == 14) {
+        console_puts(" fault_addr=0x"); console_put_hex(proc_hw_cr2());
+    }
+    console_puts(" (fault stayed inside its address space)\n");
+    proc_exit_current(128 + (int)vector);
+    return 1;
+}
+
+/* ---------------- syscall 支撑 ---------------- */
+int proc_check_user_range(const void *p, uint64_t len)
+{
+    if (!g_cur || !g_cur->vm) return -1;
+    return vm_check_user(g_cur->vm, (uint64_t)(uintptr_t)p, len);
+}
+
+uint64_t proc_sys_sbrk(int64_t inc)
+{
+    struct proc *p = g_cur;
+    if (!p) return 0;
+    uint64_t old = p->brk;
+    int64_t target = (int64_t)old + inc;
+    if (target < (int64_t)p->brk_start) target = (int64_t)p->brk_start;
+    uint64_t end = ((uint64_t)target + 0xfff) & ~0xfffULL;
+    for (uint64_t va = old; va < end; va += VM_PAGE) {
+        uint64_t page = va & ~0xfffULL;
+        uint32_t f = 0;
+        if (vm_lookup(p->vm, page, (uint64_t *)0, &f) == 0) continue;
+        void *pa = pmm_alloc(1);
+        if (!pa) break;
+        if (vm_map(p->vm, page, (uint64_t)(uintptr_t)pa, VM_U | VM_W)) {
+            pmm_free(pa, 1);
+            break;
+        }
+    }
+    p->brk = end;
+    return old;
+}
+
+void proc_yield(void) { proc_hw_idle_wait(); }
+
+/* ---------------- CLI ---------------- */
+static const char *state_name(int s)
+{
+    switch (s) {
+    case PROC_READY: return "READY";
+    case PROC_RUNNING: return "RUNNING";
+    case PROC_ZOMBIE: return "ZOMBIE";
+    default: return "-";
+    }
+}
+
+void proc_list(void)
+{
+    console_puts("pid  state    name              cr3        quantum  switches\n");
+    for (int i = 0; i < PROC_MAX; ++i) {
+        struct proc *p = &procs[i];
+        if (p->state == PROC_UNUSED) continue;
+        console_puts(" "); console_put_u64((uint64_t)p->pid);
+        console_puts("   "); console_puts(state_name(p->state));
+        console_puts("  "); console_puts(p->name);
+        console_puts("  "); console_put_hex(p->vm ? p->vm->cr3 : 0);
+        console_puts("  "); console_put_u64((uint64_t)p->quantum);
+        console_puts("  "); console_put_u64(p->switches);
+        console_puts("\n");
+    }
+    if (!proc_count()) console_puts("  (no user processes; kernel idle only)\n");
+}
+
+void proc_mem_info(void)
+{
+    console_puts("memory: kernel_cr3=0x"); console_put_hex(vm_kernel_cr3());
+    console_puts(" current_cr3=0x");
+    console_put_hex(g_cur && g_cur->vm ? g_cur->vm->cr3 : vm_kernel_cr3());
+    console_puts("\n  free_pages="); console_put_u64(pmm_free_count());
+    console_puts("  quantum="); console_put_u64((uint64_t)(g_cur ? g_cur->quantum : 0));
+    if (g_cur && g_cur->vm) {
+        console_puts("  user_pages="); console_put_u64(g_cur->vm->maps);
+        console_puts("  brk=0x"); console_put_hex(g_cur->brk);
+    }
+    console_puts("\n  NXE=on WP=on  kernel map U/S=0  user pages U/S=1\n");
+}
+
+/* ---------------- 内置隔离自检程序 ----------------
+ * 运行时构造两个最小 ELF64（各 1 个 PT_LOAD，e_entry=0x400000+0x100）：
+ *   probe_ok   : write(1, "USER A OK\n") 然后 exit(0x11)
+ *   probe_bad  : 读内核地址 0x100000（supervisor-only）-> #PF -> 只杀自己
+ * 这是真实 ring3 用户程序，用于 QEMU/OVMF 下验证隔离。
+ * ------------------------------------------------- */
+struct probe_elf {
+    struct elf64_ehdr eh;
+    struct elf64_phdr ph;
+    uint8_t pad[0x100 - sizeof(struct elf64_ehdr) - sizeof(struct elf64_phdr)];
+    uint8_t code[256];
+    char    msg[32];
+};
+
+/* x86_64 机器码：syscall 调用号在 rax，参数 rdi/rsi/rdx */
+static const uint8_t code_ok[] = {
+    0x48,0xc7,0xc0,0x00,0x00,0x00,0x00,             /* mov $0,%rax (WRITE) */
+    0x48,0xc7,0xc7,0x01,0x00,0x00,0x00,             /* mov $1,%rdi */
+    0x48,0xbe,0,0,0,0,0,0,0,0,                     /* movabs $msg,%rsi */
+    0x48,0xc7,0xc2,0x0a,0x00,0x00,0x00,             /* mov $10,%rdx */
+    0x0f,0x05,                                     /* syscall */
+    0x48,0xc7,0xc0,0x01,0x00,0x00,0x00,             /* mov $1,%rax (EXIT) */
+    0x48,0xc7,0xc7,0x11,0x00,0x00,0x00,             /* mov $0x11,%rdi */
+    0x0f,0x05,                                     /* syscall */
+    0xf4,                                          /* hlt (不可达) */
+};
+static const uint8_t code_bad[] = {
+    0x48,0xb8,0x00,0x00,0x10,0x00,0x00,0x00,0x00,0x00, /* movabs $0x100000,%rax */
+    0x48,0x8b,0x18,                               /* mov (%rax),%rbx -> #PF */
+    0x48,0xc7,0xc0,0x01,0x00,0x00,0x00,             /* mov $1,%rax */
+    0x48,0x31,0xff,                               /* xor %rdi,%rdi */
+    0x0f,0x05,
+    0xf4,
+};
+
+static void make_probe(struct probe_elf *e, const uint8_t *code, uint32_t n,
+                       const char *msg, int patch_msg)
+{
+    memzero(e, sizeof(*e));
+    e->eh.ident[0] = 0x7f; e->eh.ident[1] = 'E';
+    e->eh.ident[2] = 'L';  e->eh.ident[3] = 'F';
+    e->eh.ident[4] = ELFCLASS64; e->eh.ident[5] = ELFDATA2LSB;
+    e->eh.ident[6] = EV_CURRENT;
+    e->eh.type = ET_EXEC; e->eh.machine = EM_X86_64; e->eh.version = EV_CURRENT;
+    e->eh.entry = 0x400000 + 0x100;
+    e->eh.phoff = sizeof(struct elf64_ehdr);
+    e->eh.ehsize = sizeof(struct elf64_ehdr);
+    e->eh.phentsize = sizeof(struct elf64_phdr);
+    e->eh.phnum = 1;
+    e->ph.type = PT_LOAD;
+    e->ph.flags = 7;                    /* PF_R|PF_W|PF_X */
+    e->ph.offset = 0;
+    e->ph.vaddr = 0x400000;
+    e->ph.paddr = 0x400000;
+    e->ph.filesz = sizeof(*e);
+    e->ph.memsz = sizeof(*e);
+    e->ph.align = 0x1000;
+    memcopy(e->code, code, n);
+    uint32_t k = 0;
+    while (msg[k] && k + 1 < sizeof(e->msg)) { e->msg[k] = msg[k]; ++k; }
+    if (patch_msg) {
+        /* 回填 movabs 的 imm64：msg 在 ELF 内的虚拟地址 */
+        uint64_t msg_va = 0x400000 +
+            ((uint64_t)(uintptr_t)e->msg - (uint64_t)(uintptr_t)e);
+        uint8_t *imm = (uint8_t *)e + 0x100 + 16;  /* code_ok 中 movabs 立即数 */
+        for (int i = 0; i < 8; ++i) imm[i] = (uint8_t)(msg_va >> (8 * i));
+    }
+}
+
+int proc_isolation_selftest(void)
+{
+    static struct probe_elf a, b;
+    make_probe(&a, code_ok, sizeof(code_ok), "USER A OK\n", 1);
+    make_probe(&b, code_bad, sizeof(code_bad), "should not print", 0);
+    int p1 = proc_spawn_elf("probe_ok", &a, sizeof(a));
+    int p2 = proc_spawn_elf("probe_bad", &b, sizeof(b));
+    console_puts("isolation: spawned pid=");
+    console_put_u64((uint64_t)(p1 < 0 ? 0 : p1));
+    console_puts(" and pid=");
+    console_put_u64((uint64_t)(p2 < 0 ? 0 : p2));
+    console_puts(" (expect: USER A OK, then #PF kills only probe_bad)\n");
+    return (p1 > 0 && p2 > 0) ? 0 : -1;
+}

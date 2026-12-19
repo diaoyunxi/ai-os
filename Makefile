@@ -19,7 +19,8 @@ KERNEL_OBJS := $(BUILD)/kernel/entry.o $(BUILD)/kernel/kmain.o \
                $(addprefix $(BUILD)/kernel/fs/, \
                  blkdev.o blkdev_hw.o vfs.o fat.o ext.o ntfs.o) \
                $(BUILD)/kernel/persist.o $(BUILD)/kernel/shell.o \
-               $(BUILD)/kernel/aish_core.o
+               $(BUILD)/kernel/vm.o $(BUILD)/kernel/proc.o \
+               $(BUILD)/kernel/proc_hw.o $(BUILD)/kernel/aish_core.o
 EFI_OBJS    := $(BUILD)/boot/uefi.o $(BUILD)/boot/jump.o
 
 LATIN_FONT  ?= auto
@@ -33,7 +34,7 @@ USER_CFLAGS   := -O2 -ffreestanding -fno-builtin -fno-pic -fno-pie \
                  -Wl,--build-id=none \
                  -I$(CROSS_SYSROOT)/usr/include -L$(CROSS_SYSROOT)/usr/lib
 
-.PHONY: all clean inspect cmake-kernel font cross-user test-net test-wifi test-wifi-flow test-fs test-shell test-persist
+.PHONY: all clean inspect cmake-kernel font cross-user test-net test-wifi test-wifi-flow test-fs test-shell test-persist test-proc
 
 all: $(BUILD)/ai-os.img
 
@@ -144,6 +145,13 @@ test-persist:
 		kernel/fs/vfs.c kernel/fs/fat.c kernel/fs/ext.c kernel/fs/ntfs.c \
 		kernel/settings.c -o $(BUILD)/test_persist
 	$(BUILD)/test_persist $(BUILD)/fsimg
+
+# 进程隔离测试：真实 vm.c/proc.c 的页表权限、ELF 加载、调度轮转、异常隔离
+test-proc:
+	$(CC) -O1 -g -std=gnu11 -Wall -Wextra -Wno-unused-parameter \
+		-I include -I kernel tools/test_proc.c \
+		kernel/vm.c kernel/proc.c -o $(BUILD)/test_proc
+	$(BUILD)/test_proc
 
 # 用造好的交叉编译器把 C/C++ 示例编译成 AI OS 用户态 ELF
 cross-user:

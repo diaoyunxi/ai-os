@@ -9,6 +9,7 @@
 #include <ai/net.h>
 #include <ai/fs.h>
 #include <ai/persist.h>
+#include "proc.h"
 #include "console.h"
 #include "fb.h"
 #include "cli.h"
@@ -25,7 +26,8 @@ static uint64_t g_gdt[] __attribute__((aligned(16))) = {
     0x00cf92000000ffffULL,          /* 0x10 ring0 64-bit data */
     0x00affa000000ffffULL,          /* 0x18 ring3 64-bit code */
     0x00cff2000000ffffULL,          /* 0x20 ring3 64-bit data */
-    0x0000000000000000ULL
+    0x0000000000000000ULL,          /* 0x28 TSS 描述符低 8 字节（proc_hw 填） */
+    0x0000000000000000ULL           /* 0x30 TSS 描述符高 8 字节 */
 };
 
 void syscall_init(void);
@@ -47,6 +49,14 @@ static void load_gdt(void)
         "movl %%eax, %%fs\n\t"
         "movl %%eax, %%gs\n\t"
         : : "m"(gd) : "rax", "memory");
+}
+
+/* 装载 64 位 TSS 描述符（16 字节占 GDT 两项）并重装 GDTR */
+void gdt_set_tss(uint64_t lo, uint64_t hi)
+{
+    g_gdt[5] = lo;
+    g_gdt[6] = hi;
+    load_gdt();
 }
 
 static void banner(void)
@@ -184,6 +194,7 @@ void kmain(struct ai_boot_info *bi)
         for (;;) __asm__ volatile("hlt");
     }
     dump_boot_info(bi);
+    proc_init(bi);                 /* 自建页表/NXE/WP/TSS，此后用户态与内核隔离 */
     fb_banner(bi);
     net_init(bi, (const struct ai_net_config *)0);
     fs_init();

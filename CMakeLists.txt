@@ -43,6 +43,9 @@ add_executable(AIKERNEL.ELF
     kernel/fs/ntfs.c
     kernel/persist.c
     kernel/shell.c
+    kernel/vm.c
+    kernel/proc.c
+    kernel/proc_hw.c
     user/aish_core.c)
 target_include_directories(AIKERNEL.ELF PRIVATE include)
 set_target_properties(AIKERNEL.ELF PROPERTIES SUFFIX "" LINKER_LANGUAGE C)

@@ -52,6 +52,7 @@ jobs:
           make test-fs
           make test-shell
           make test-persist
+          make test-proc
 
       - name: Inspect PE32+ / ELF64 artifacts
         run: make inspect
@@ -119,6 +120,13 @@ jobs:
           grep -q "fs: devices=" build/serial.log
           grep -q "persist: boot media=" build/serial.log
           grep -q "shell: aish" build/serial.log
+          grep -q "proc: ring3 isolation ready" build/serial.log
+          grep -q "vm: kernel cr3=" build/serial.log
+          grep -q "proc: boot isolation selftest starting" build/serial.log
+          grep -q "USER A OK" build/serial.log
+          grep -q "killed by exception vector 14" build/serial.log
+          grep -q "fault_addr=0x100000" build/serial.log
+          grep -q "AI OS is up" build/serial.log
 
   # 从源码构建「交叉编译到 AI OS」的 gcc/g++ 工具链 + sysroot，
   # 并验证它确实产出 x86_64-ai-elf 的用户态 ELF。

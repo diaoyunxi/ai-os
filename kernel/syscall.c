@@ -1,10 +1,11 @@
 /* ==========================================================================
- * AI OS 系统调用入口：为交叉编译到本系统的 C/C++/CPython 程序提供落点。
- * 当前内核还没有用户态调度器，因此只实现 WRITE(串口)/EXIT/SBRK/YIELD 的
- * 最小分派；MSR 与 GDT 已配置好，后续接入用户态加载器即可直接 sysret。
+ * AI OS 系统调用入口：ring3 用户进程 -> ring0 内核的唯一合法通道。
+ * WRITE 前做用户指针边界检查（vm_check_user），EXIT/SBRK/YIELD/GETPID 由
+ * 进程层实现；内核栈指针在每次进程切换时由 proc_hw_activate 更新。
  * ========================================================================== */
 #include <ai/syscall.h>
 #include "console.h"
+#include "proc.h"
 
 #define MSR_EFER          0xc0000080u
 #define MSR_STAR          0xc0000081u
@@ -42,21 +43,30 @@ uint64_t ai_syscall_handler(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3)
 {
     switch (num) {
     case AI_SYS_WRITE:
+        /* 拒绝用户传入内核地址 / 未映射页 / 其它进程的页 */
+        if (proc_check_user_range((const void *)(uintptr_t)a2, a3)) return (uint64_t)-1;
         console_serial_write((const char *)(uintptr_t)a2, a3);
         return a3;
     case AI_SYS_EXIT:
-        console_puts("[AI OS] user program exited, status=");
-        console_put_u64(a1);
-        console_puts("\n");
-        for (;;) __asm__ volatile("hlt");
-    case AI_SYS_SBRK:
-        return 0;               /* 内存管理尚未实现 */
-    case AI_SYS_YIELD:
+        proc_exit_current((int)a1);
+        proc_hw_idle_wait();     /* 开中断等 IRQ0 调度切走，不再返回 */
         return 0;
+    case AI_SYS_SBRK:
+        return proc_sys_sbrk((int64_t)a1);
+    case AI_SYS_YIELD:
+        proc_yield();
+        return 0;
+    case AI_SYS_GETPID: {
+        struct proc *p = proc_current();
+        return p ? (uint64_t)p->pid : 0;
+    }
     default:
         return (uint64_t)-1;
     }
 }
+
+/* 进程切换时由 proc_hw.c 调用，保持 gs:8 指向当前进程内核栈 */
+void syscall_set_kernel_rsp(uint64_t top) { g_cpu.kernel_rsp = top; }
 
 void syscall_init(void)
 {

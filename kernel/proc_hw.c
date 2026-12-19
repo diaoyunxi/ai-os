@@ -1,0 +1,106 @@
+/* ==========================================================================
+ * AI OS 进程隔离的硬件落点：GDT/TSS、CR3 切换、NXE/WP、CR2、syscall 内核栈同步
+ * 与可 host 测试的 vm.c / proc.c 分离，特权操作全部集中在这里。
+ * ========================================================================== */
+#include <stdint.h>
+#include "proc.h"
+#include "vm.h"
+#include "console.h"
+
+/* kmain.c 提供：把 16 字节 TSS 描述符装进 GDT 索引 5/6 并重装 GDTR */
+extern void gdt_set_tss(uint64_t lo, uint64_t hi);
+extern void syscall_set_kernel_rsp(uint64_t top);
+
+#define MSR_EFER   0xc0000080u
+#define EFER_NXE   (1u << 11)
+#define CR0_WP     (1u << 16)
+#define TSS_SEL    0x28u          /* GDT 索引 5 */
+
+struct ai_tss {
+    uint32_t reserved0;
+    uint64_t rsp0, rsp1, rsp2;
+    uint64_t reserved1;
+    uint64_t ist[7];
+    uint64_t reserved2;
+    uint16_t reserved3, iomap_base;
+} __attribute__((packed));
+
+static struct ai_tss g_tss;
+static uint64_t g_idle_rsp0;
+
+static inline void wrmsr(uint32_t msr, uint64_t v)
+{ __asm__ volatile("wrmsr" : : "c"(msr), "a"((uint32_t)v), "d"((uint32_t)(v >> 32)) : "memory"); }
+static inline uint64_t rdmsr(uint32_t msr)
+{ uint32_t lo, hi; __asm__ volatile("rdmsr" : "=a"(lo), "=d"(hi) : "c"(msr));
+  return ((uint64_t)hi << 32) | lo; }
+
+static inline uint64_t read_cr0(void)
+{ uint64_t v; __asm__ volatile("mov %%cr0, %0" : "=r"(v)); return v; }
+static inline void write_cr0(uint64_t v)
+{ __asm__ volatile("mov %0, %%cr0" : : "r"(v) : "memory"); }
+
+void vm_hw_write_cr3(uint64_t cr3)
+{ __asm__ volatile("mov %0, %%cr3" : : "r"(cr3) : "memory"); }
+
+void vm_hw_enable_nxe_wp(void)
+{
+    wrmsr(MSR_EFER, rdmsr(MSR_EFER) | EFER_NXE);   /* 使 NX 位生效 */
+    write_cr0(read_cr0() | CR0_WP);                 /* 内核也遵守只读页 */
+}
+
+int vm_hw_has_1gb_pages(void)
+{
+    uint32_t a = 0, b = 0, c = 0, d = 0;
+    __asm__ volatile("cpuid" : "=a"(a), "=b"(b), "=c"(c), "=d"(d)
+                     : "a"(0x80000001u), "c"(0));
+    return (d & (1u << 26)) ? 1 : 0;               /* PDPE1GB */
+}
+
+uint64_t proc_hw_cr2(void)
+{ uint64_t v; __asm__ volatile("mov %%cr2, %0" : "=r"(v)); return v; }
+
+void proc_hw_kernel_init(void)
+{
+    uint64_t base = (uint64_t)(uintptr_t)&g_tss;
+    uint64_t limit = sizeof(g_tss) - 1;
+    uint64_t lo = ((base & 0xffffULL) << 16) | (limit & 0xffffULL)
+                | (((base >> 16) & 0xffULL) << 32)
+                | (0x89ULL << 40)                       /* P=1, 64-bit available TSS */
+                | (((limit >> 16) & 0xfULL) << 48)
+                | (((base >> 24) & 0xffULL) << 56);
+    uint64_t hi = base >> 32;
+    gdt_set_tss(lo, hi);
+    __asm__ volatile("ltr %w0" : : "r"((uint16_t)TSS_SEL));
+
+    /* idle 运行在 UEFI 提供的 64KiB 内核栈上；ring3->ring0 中断用 TSS.RSP0 */
+    uint64_t rsp;
+    __asm__ volatile("mov %%rsp, %0" : "=r"(rsp));
+    g_idle_rsp0 = (rsp + 0xffffULL) & ~0xffffULL;
+    g_tss.rsp0 = g_idle_rsp0;
+    g_tss.iomap_base = sizeof(g_tss);
+    syscall_set_kernel_rsp(g_idle_rsp0);
+    console_puts("proc: TSS.RSP0=0x"); console_put_hex(g_tss.rsp0);
+    console_puts(" ltr=0x"); console_put_hex(TSS_SEL);
+    console_puts("\n");
+}
+
+void proc_hw_activate(const struct proc *p)
+{
+    vm_hw_write_cr3(p->vm->cr3);
+    g_tss.rsp0 = p->kstack_top;
+    syscall_set_kernel_rsp(p->kstack_top);
+}
+
+void proc_hw_enter_idle(void)
+{
+    vm_hw_write_cr3(vm_kernel_cr3());
+    g_tss.rsp0 = g_idle_rsp0;
+    syscall_set_kernel_rsp(g_idle_rsp0);
+}
+
+void proc_hw_idle_wait(void)
+{
+    /* EXIT/YIELD 后开中断并停机，等下一个 IRQ0 由调度器切走（不返回） */
+    __asm__ volatile("sti");
+    for (;;) __asm__ volatile("hlt");
+}

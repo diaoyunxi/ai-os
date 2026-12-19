@@ -6,8 +6,9 @@
 内核 CLI（可调字号 / 中英文输入 / 系统设置）、PCI 网卡驱动、完整底层网络协议栈、
 802.11 WiFi 扫描与 WPA2 连接、**全设备磁盘扫描 + MBR/GPT 分区自动识别 +
 FAT12/16/32 · ext2/3/4 · NTFS 读写驱动**、**仿 zsh 的 AI Shell (aish)**、
-**启动设备分区上的完整持久化（日志/设置/状态/历史）**、CI 与交叉移植流水线。
-进程调度、用户态加载器仍略（内核内嵌 shell，用户态 ELF 已可交叉编译）。
+**启动设备分区上的完整持久化（日志/设置/状态/历史）**、
+**进程隔离（四级页表/ring3/TSS/抢占调度/ELF 加载器）**、CI 与交叉移植流水线。
+尚略：fork/exec 系统调用、信号、SMP、按需分页与写时复制。
 
 ## 快速开始
 
@@ -20,6 +21,7 @@ make test-wifi-flow   # 编译真实内核 WiFi 代码跑完整握手集成测�
 make test-fs          # 标准工具生成镜像 -> 真实内核 FS 驱动读写 -> 外部交叉验证
 make test-shell       # aish 核心语义：历史/补全/变量/别名/管道/重定向/glob
 make test-persist     # 真实 persist.c：固定盘 / ISO / 只读降级三种启动场景
+make test-proc        # 真实 vm.c/proc.c：页表权限/ELF 加载/调度/异常隔离（61 项）
 make clean
 ```
 
@@ -42,6 +44,7 @@ make clean
 | 磁盘文件 | `disks` `parts` `vols` `ls` `cat` `write` `rm` `fsstat` |
 | Shell | aish（仿 zsh）：历史 ↑↓ / `!!` / `!n` / `^旧^新`、Tab 补全、变量、别名、管道、重定向、glob、`cd`/`pwd`、`source` |
 | 持久化 | `persist` / `persist flush`；启动设备分区上的 AIOS.CFG / .LOG / .STA / .HIS |
+| 进程 | `ps` `mem` `exec <卷>:/程序.elf` `kill <pid>` `isolation` |
 
 可设置的键：`ip` `netmask` `gateway` `dns` `dhcp` `fontsize` `ime`
 `wifi_ssid` `wifi_psk` `wifi_autoconnect`。
@@ -76,6 +79,58 @@ fstest                       文件系统自检
 `tools/preview_ui.py`（渲染预览 + 缺字断言）。
 当前字库：95 个 ASCII(8x16) + 1225 个 CJK(16x16)，随内核装载，不依赖文件系统。
 界面预览见 `assets/fb_preview.png`；缩放、换行、滚动与单行重绘在 `kernel/fb.c`。
+
+## 进程隔离与用户态
+
+**已实现硬件级隔离**：自建 x86_64 四级页表、每进程独立地址空间、ring3、
+TSS.RSP0、EFER.NXE / CR0.WP、抢占式轮转调度，用户态 ELF 加载器与 syscall
+边界检查。内核不再「沿用 UEFI 页表」，而是 `vm_init()` 后切换到自己的 PML4。
+
+| 文件 | 作用 |
+|---|---|
+| `kernel/vm.c` | 4KiB/2MiB/1GiB 混合页表、进程 `vm_space`、`vm_map`/`vm_lookup`/`vm_check_user` |
+| `kernel/proc.c` | PCB、ELF64 加载、iret 帧构造、轮转调度器、异常隔离、内置自检探针 |
+| `kernel/proc_hw.c` | GDT TSS 描述符、`ltr`、CR3 切换、NXE/WP、CR2、syscall 内核栈同步 |
+| `kernel/idt.S` / `irq.c` | 中断帧保存后把 rsp 交给 `sched_frame()`，按返回值换栈 `iretq` |
+| `kernel/syscall.c` | 用户指针校验、`EXIT`/`SBRK`/`YIELD`/`GETPID` |
+| `tools/test_proc.c` | 61 项 host 集成测试（`make test-proc`） |
+
+**地址空间布局**（`PML4[0]` 覆盖低 512GiB）
+
+| 区间 | 内容 | 权限 |
+|---|---|---|
+| 0 - 2MiB | 内核镜像、VGA、UEFI 交接数据 | 2MiB 大页，U/S=0，代码页可执行 |
+| 0x400000 - 1GiB | 进程私有段/堆/栈（4KiB 页） | U/S=1，按 `PF_W`/`PF_X` 定 RW/NX |
+| 1 - 4GiB | 内核直接映射（1GiB 大页） | U/S=0，NX=1 |
+
+中间级页表项放开 U/W/NX（x86_64 各级权限位累积生效），真正限制放在叶子项：
+内核区 `U/S=0`，用户区 `U/S=1`；数据页与堆/栈默认 NX=1，只有 `PF_X` 段可执行。
+用户态访问内核地址或其它进程物理页 → `#PF`；`irq_dispatch` 识别 ring3 异常后
+**只杀该进程并调度下一个**，内核继续运行。`AI_SYS_WRITE` 等 syscall 先用
+`vm_check_user` 逐页校验指针，拒绝用用户态传内核地址读数据。
+
+**调度与上下文**：PIT 100Hz，每进程 5 tick（50ms）时间片。`irq_common` 保存
+21 项的完整中断帧（与 `struct trap_frame` 严格对齐），`sched_frame()` 返回下一个
+进程保存好的帧 rsp，汇编 `mov %rax,%rsp` 后走同一段恢复代码 `iretq`，同时
+`proc_hw_activate()` 切 CR3、TSS.RSP0 与 `syscall` 内核栈。首次切入保存 idle
+帧，所有进程退出后恢复 idle CR3。僵尸进程的页表/内核栈延迟到其中断帧不再被
+CPU 使用时才回收。
+
+**用户态程序**：`exec <卷>:/程序.elf` 读 ELF64 并按 `PT_LOAD` 逐页装进私有
+地址空间，分配 4 页用户栈（argc=0，16 字节对齐），构造 `CS=0x1b / SS=0x23 /
+RFLAGS.IF=1` 的 iret 帧从 ring3 启动。`make cross-user` 产出的
+`build/user/hello.elf`、`hello_cpp.elf`、`shell.elf` 均可被加载。
+syscall 号：`WRITE(0)` `EXIT(1)` `SBRK(2)` `YIELD(3)` `GETPID(4)`。
+
+**开机自检**：每次启动自动构造两个最小 ring3 ELF 程序——`probe_ok` 用
+`AI_SYS_WRITE` 打印 `USER A OK` 后 `exit(0x11)`；`probe_bad` 故意读内核地址
+`0x100000` 触发 `#PF`。串口应看到 `USER A OK`、`killed by exception vector 14
+fault_addr=0x100000`，且随后系统继续运行。`isolation` 命令可重跑。
+
+**边界**：无 fork/exec 系统调用、无信号处理、无多核 SMP、无用户态动态链接；
+用户态程序是静态 ELF，`exec` 仍是 CLI 命令而非 syscall。无 W^X 强制（按 ELF
+段权限决定），内核自身低 2MiB 大页整体可执行。swap 到磁盘、写时复制、按需分页
+均未实现。
 
 ## AI Shell（仿 zsh 的 aish）
 
@@ -239,11 +294,12 @@ AI OS 用户态静态 ELF。CPython 完整链接仍需更完整的 hosted libc�
 ## CI
 
 `.github/workflows/build.yml`：`build`（编译 + 字库重建/缺字断言 +
-`test-net`/`test-wifi`/`test-wifi-flow`/`test-fs`/`test-shell`/`test-persist`
-+ PE/ELF/GPT/FAT32 校验）、
+`test-net`/`test-wifi`/`test-wifi-flow`/`test-fs`/`test-shell`/`test-persist`/
+`test-proc` + PE/ELF/GPT/FAT32 校验）、
 `smoke`（QEMU + OVMF 引导，带 RTL8139，检查串口里 CLI 启动、
 `EAPOL msg3 verified`、`wifi: selftest PASS`、`fs: devices=`、
-`persist: boot media=`、`shell: aish`）、
+`persist: boot media=`、`shell: aish`、`proc: ring3 isolation ready`、
+`USER A OK`、`killed by exception vector 14`、`fault_addr=0x100000`）、
 `cross-toolchain`、`cross-python`。
 
 本地冒烟：
@@ -260,9 +316,11 @@ qemu-system-x86_64 -m 256M -display none -no-reboot \
 
 - 两个目标均为 freestanding：`x86_64-ai-none-elf`（内核，SysV ABI）与
   `x86_64-ai-none-msabi`（引导，MS ABI / PE32+）；不链接 libc 与 crt。
-- 内核沿用 UEFI 恒等映射页表；中断由 PIT、键盘、串口、网卡 IRQ 驱动，
-  编译禁用 red zone 与 SIMD；磁盘控制器用轮询不占中断。
+- 内核启动后由 `vm_init()` 接管页表（恒等映射 0-4GiB 但仅内核态可访问）；
+  中断由 PIT、键盘、串口、网卡 IRQ 驱动，编译禁用 red zone 与 SIMD；
+  磁盘控制器用轮询不占中断。
 - 设置、日志、启动状态与 shell 历史持久化在启动设备对应分区的 AIOS.* 文件里；
-  内核 CLI 内嵌 aish（仿 zsh），用户态 shell ELF 可交叉编译但尚无加载器。
+  内核 CLI 内嵌 aish（仿 zsh）；用户态 ELF 加载器已就绪，可 `exec` 运行
+  交叉编译出的用户程序（含 shell.elf）。
 - `tools/mkimage.py` 纯标准库生成 GPT + FAT32 镜像；
   `tools/pe_reloc.py` 把 ELF `R_X86_64_RELATIVE` 转成 PE `.reloc`。

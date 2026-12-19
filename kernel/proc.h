@@ -1,0 +1,75 @@
+#ifndef AI_KERNEL_PROC_H
+#define AI_KERNEL_PROC_H
+
+/* ==========================================================================
+ * AI OS 进程隔离：每进程独立页表 + ring3 + 抢占式轮转调度
+ *   - vm_space：独立 PML4/PDPT/PD/PT，内核区 supervisor-only 共享
+ *   - ring3 通过构造 iretq 帧进入（CS=0x1b / SS=0x23 / RFLAGS.IF=1）
+ *   - PIT IRQ0 里由 sched_frame() 保存/恢复完整中断帧并切换 CR3
+ *   - 用户态 #PF/#GP/#UD 只杀当前进程，系统继续运行
+ * ========================================================================== */
+#include <stdint.h>
+#include <ai/boot_info.h>
+#include "vm.h"
+
+#define PROC_MAX        8
+#define PROC_NAME       32
+#define PROC_QUANTUM    5          /* 100Hz PIT -> 50ms 时间片 */
+#define PROC_KSTACK     (4 * VM_PAGE)
+#define PROC_USTACK     (4 * VM_PAGE)
+#define PROC_USTACK_TOP 0x10000000ULL   /* 256MiB，落在私有 PD 内 */
+#define PROC_CS3        0x1bULL
+#define PROC_SS3        0x23ULL
+
+enum proc_state { PROC_UNUSED = 0, PROC_READY, PROC_RUNNING, PROC_ZOMBIE };
+
+/* 与 idt.S 的 irq_common 栈布局严格一致（低地址 -> 高地址，21 项） */
+struct trap_frame {
+    uint64_t rax, rbx, rcx, rdx, rsi, rdi, rbp;
+    uint64_t r8, r9, r10, r11, r12, r13, r14, r15;
+    uint64_t vector;
+    uint64_t rip, cs, rflags, rsp, ss;
+} __attribute__((packed));
+
+struct proc {
+    int      pid;
+    int      state;
+    char     name[PROC_NAME];
+    struct vm_space *vm;
+    void    *kstack;                 /* 内核栈底（pmm_alloc） */
+    uint64_t kstack_top;
+    uint64_t ustack_top;
+    uint64_t brk, brk_start, entry;
+    uint64_t frame;                  /* 保存的中断帧 rsp（指向 trap_frame.rax） */
+    int      quantum;
+    int      exit_code;
+    uint64_t switches;
+};
+
+void     proc_init(const struct ai_boot_info *bi);
+int      proc_spawn_elf(const char *name, const void *elf, uint64_t size);
+int      proc_kill(int pid);
+void     proc_exit_current(int status);
+void     proc_yield(void);
+uint64_t proc_sys_sbrk(int64_t inc);
+int      proc_check_user_range(const void *p, uint64_t len);
+struct proc *proc_current(void);
+int      proc_count(void);
+void     proc_list(void);             /* CLI: ps */
+void     proc_mem_info(void);         /* CLI: mem */
+int      proc_isolation_selftest(void);
+
+/* 调度器：由 irq_dispatch 在 IRQ0 传入当前中断帧 rsp；返回 0 表示不切换，
+   否则返回下一个进程保存好的中断帧 rsp（汇编据此换栈后 iretq） */
+uint64_t sched_frame(uint64_t frame_rsp);
+/* CPU 异常：返回 1 表示已按「杀掉用户进程」处理并触发调度 */
+int      proc_on_exception(uint64_t vector, uint64_t frame_rsp);
+
+/* 硬件相关，proc_hw.c 实现（host 测试可替换） */
+void     proc_hw_kernel_init(void);
+void     proc_hw_activate(const struct proc *p);
+void     proc_hw_enter_idle(void);
+uint64_t proc_hw_cr2(void);
+void     proc_hw_idle_wait(void);
+
+#endif

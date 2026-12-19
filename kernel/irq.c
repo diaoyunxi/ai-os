@@ -1,6 +1,7 @@
 /* AI OS 中断子系统：IDT(48 门) + 8259A PIC(0x20/0x28) + 8254 PIT(100Hz) */
 #include "irq.h"
 #include "console.h"
+#include "proc.h"
 
 struct idt_entry {
     uint16_t off_lo;
@@ -26,7 +27,8 @@ static inline uint8_t inb(uint16_t p)
 { uint8_t v; __asm__ volatile("inb %w1, %b0" : "=a"(v) : "d"(p)); return v; }
 static inline void io_wait(void) { outb(0x80, 0); }
 
-void irq_dispatch(uint64_t vector)
+/* 返回下一个进程的中断帧 rsp；0 表示继续当前执行流 */
+uint64_t irq_dispatch(uint64_t vector, uint64_t frame_rsp)
 {
     if (vector >= 32 && vector <= 47) {
         uint8_t irq = (uint8_t)(vector - 32);
@@ -36,15 +38,19 @@ void irq_dispatch(uint64_t vector)
         if (irq == IRQ_TIMER) {
             ++ticks;
             if (tick_hook) tick_hook();
+            return sched_frame(frame_rsp);       /* 抢占式轮转调度 */
         }
         if (handlers[irq]) handlers[irq]();
-        return;
+        return 0;
     }
-    /* CPU 异常：打印向量号后停机，便于定位底层问题 */
+    /* 用户态异常（#PF/#GP/#UD/#DF）：杀掉该进程并调度，内核继续运行 */
+    if (proc_on_exception(vector, frame_rsp)) return sched_frame(frame_rsp);
+    /* 内核态异常：打印向量号后停机，便于定位底层问题 */
     console_puts("[AI OS] CPU exception vector ");
     console_put_u64(vector);
     console_puts(", halted\n");
     for (;;) __asm__ volatile("hlt");
+    return 0;
 }
 
 static void idt_set(int n, uint64_t handler)
