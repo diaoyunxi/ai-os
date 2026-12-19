@@ -224,6 +224,9 @@ def main():
     ap.add_argument('output')
     ap.add_argument('--file', nargs=2, action='append', default=[],
                     metavar=('VFSPATH', 'HOSTPATH'))
+    ap.add_argument('--data', nargs=2, action='append', default=[],
+                    metavar=('VFSPATH', 'TEXT'),
+                    help='把内联文本写成卷内文件（用于 startup.nsh 等）')
     ap.add_argument('--size', type=int, default=64, metavar='MiB')
     ap.add_argument('--no-gpt', action='store_true',
                     help='输出裸 FAT32 卷而非 GPT+ESP 磁盘')
@@ -231,7 +234,14 @@ def main():
 
     gpt = not args.no_gpt
     img = Fat32(args.size, hidden_sectors=ESP_START_LBA if gpt else 0)
-    populate(img, build_tree(args.file), 2)
+    files = list(args.file)
+    import tempfile
+    for vpath, text in args.data:
+        text = text.replace('\\r\\n', '\r\n').replace('\\n', '\n')
+        with tempfile.NamedTemporaryFile(delete=False) as f:
+            f.write(text.encode('utf-8'))
+            files.append([vpath, f.name])
+    populate(img, build_tree(files), 2)
     img.finalize()
     with open(args.output, 'wb') as f:
         f.write(build_disk(bytes(img.buf), gpt))

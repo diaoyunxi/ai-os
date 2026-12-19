@@ -82,7 +82,8 @@ $(BUILD)/BOOTX64.EFI: $(BUILD)/bootx64.so tools/pe_reloc.py
 $(BUILD)/ai-os.img: $(BUILD)/BOOTX64.EFI $(BUILD)/AIKERNEL.ELF tools/mkimage.py
 	$(PYTHON) tools/mkimage.py $@ \
 		--file /EFI/BOOT/BOOTX64.EFI $(BUILD)/BOOTX64.EFI \
-		--file /AIKERNEL.ELF $(BUILD)/AIKERNEL.ELF
+		--file /AIKERNEL.ELF $(BUILD)/AIKERNEL.ELF \
+		--data /STARTUP.NSH '\EFI\BOOT\BOOTX64.EFI\r\n'
 
 # 从系统 TTF/OTF 重建中英文点阵字库（CI 里作为独立步骤执行）
 font:

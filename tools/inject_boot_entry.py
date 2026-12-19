@@ -60,6 +60,7 @@ def main(path, img_path):
     vl = varstore.get_varlist()
 
     chosen = None
+    shell_idx = None
     for name in sorted(str(k) for k in vl):
         if not (name.startswith('Boot') and len(name) == 8):
             continue
@@ -77,6 +78,8 @@ def main(path, img_path):
         # 都没有 FilePath 节点；带硬件前缀的项才是可补全的候选。
         has_hw = any(el.devtype in (0x01, 0x02, 0x03) for el in dp)
         print('found %s: %s' % (name, entry))
+        if 'shell' in str(entry.title).lower():
+            shell_idx = idx
         if has_hw and not has_fp and chosen is None:
             chosen = (name, idx, var, entry)
 
@@ -102,8 +105,12 @@ def main(path, img_path):
     order = vl.get('BootOrder')
     if order is None:
         order = vl.create('BootOrder')
-    order.set_boot_order([0x99])
-    print('BootOrder = 0099')
+    # 优先让 OVMF 内置 EFI Shell 启动：它会自动执行 ESP 根目录的
+    # startup.nsh，用 LoadImage(FALSE) 直接加载 BOOTX64.EFI，绕开
+    # EfiBootManagerConnectDevicePath / 启动项展开这条一直卡住的路径。
+    boot_order = [0x99] if shell_idx is None else [shell_idx, 0x99]
+    order.set_boot_order(boot_order)
+    print('BootOrder = ' + ','.join('%04X' % x for x in boot_order))
 
     varstore.write_varstore(path, vl)
     print('wrote', path)
