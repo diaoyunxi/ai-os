@@ -102,6 +102,122 @@ static void die(const CHAR16 *msg, EFI_STATUS status)
 
 #define EFI_LOCATE_BY_PROTOCOL 2
 
+/* ---- 引导程序自带的 FAT32 读取（BlockIo 路径） ----
+   带 FilePath 节点的启动项加载时，LoadedImage->DeviceHandle 是分区句柄，
+   上面只有 BlockIo / DevicePath，没有 SimpleFileSystem。此时与其依赖
+   固件去枚举卷，不如直接用 BlockIo 读扇区、自己解析 FAT32 找 AIKERNEL.ELF。
+   这条路径只依赖 handle_protocol（已验证）与 BlockIo 协议。 */
+typedef EFI_STATUS (EFIAPI *efi_block_read_fn)(
+    struct efi_block_io_protocol *, uint32_t, uint64_t, UINTN, void *);
+
+static EFI_STATUS bio_read(struct efi_block_io_protocol *bio, uint64_t lba,
+                           UINTN bytes, void *buf)
+{
+    efi_block_read_fn fn = (efi_block_read_fn)(uintptr_t)bio->read_blocks;
+    if (!fn || !bio->media) return EFI_DEVICE_ERROR;
+    return fn(bio, bio->media->media_id, lba, bytes, buf);
+}
+
+static uint16_t rd16(const uint8_t *p)
+{
+    return (uint16_t)((uint16_t)p[0] | ((uint16_t)p[1] << 8));
+}
+
+static uint32_t rd32(const uint8_t *p)
+{
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
+           ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+static int eq_bytes(const uint8_t *a, const char *b, UINTN n)
+{
+    for (UINTN i = 0; i < n; ++i)
+        if (a[i] != (uint8_t)b[i]) return 0;
+    return 1;
+}
+
+static EFI_STATUS fat_read_kernel(struct efi_block_io_protocol *bio,
+                                  void **out, UINTN *out_size)
+{
+    uint8_t *sec = NULL, *cbuf = NULL, *kbuf = NULL;
+    EFI_STATUS s = g_bs->allocate_pool(EfiLoaderData, 512, (void **)&sec);
+    if (EFI_ERROR(s)) { dbg_mark('w'); return s; }
+    s = bio_read(bio, 0, 512, sec);
+    if (EFI_ERROR(s)) { dbg_mark('x'); goto fail; }
+
+    uint16_t bps  = rd16(sec + 11);
+    uint8_t  spc  = sec[13];
+    uint16_t rsvd = rd16(sec + 14);
+    uint8_t  nf   = sec[16];
+    uint32_t fsz  = rd32(sec + 36);
+    uint32_t root = rd32(sec + 44);
+    if (bps != 512 || spc == 0 || fsz == 0 || root < 2 || nf == 0) {
+        dbg_mark('y'); s = EFI_LOAD_ERROR; goto fail;
+    }
+    uint32_t fat0  = rsvd;
+    uint32_t data0 = rsvd + (uint32_t)nf * fsz;
+    uint32_t csize = (uint32_t)spc * 512;
+
+    s = g_bs->allocate_pool(EfiLoaderData, csize, (void **)&cbuf);
+    if (EFI_ERROR(s)) { dbg_mark('z'); goto fail; }
+
+    uint32_t c = root, first = 0, fsize = 0;
+    int found = 0;
+    for (int guard = 0; c >= 2 && c < 0x0FFFFFF8 && guard < 4096; ++guard) {
+        s = bio_read(bio, data0 + (uint64_t)(c - 2) * spc, csize, cbuf);
+        if (EFI_ERROR(s)) goto fail;
+        for (uint32_t o = 0; o + 32 <= csize; o += 32) {
+            const uint8_t *e = cbuf + o;
+            if (e[0] == 0x00) goto scan_done;
+            if (e[0] == 0xE5 || (e[11] & 0x18)) continue;
+            if (eq_bytes(e, "AIKERNEL", 8) && eq_bytes(e + 8, "ELF", 3)) {
+                first = ((uint32_t)rd16(e + 20) << 16) | rd16(e + 26);
+                fsize = rd32(e + 28);
+                found = 1;
+                goto scan_done;
+            }
+        }
+        s = bio_read(bio, fat0 + (c * 4) / 512, 512, sec);
+        if (EFI_ERROR(s)) goto fail;
+        c = rd32(sec + (c * 4) % 512) & 0x0FFFFFFF;
+    }
+scan_done:
+    if (!found || fsize == 0 || fsize > (64ULL << 20) || first < 2) {
+        dbg_mark('v'); s = EFI_NOT_FOUND; goto fail;
+    }
+    dbg_mark('T');                      /* 找到 AIKERNEL.ELF 目录项 */
+
+    s = g_bs->allocate_pool(EfiLoaderData, fsize, (void **)&kbuf);
+    if (EFI_ERROR(s)) { dbg_mark('u'); goto fail; }
+    UINTN done = 0;
+    c = first;
+    for (int guard = 0; done < fsize && c >= 2 && c < 0x0FFFFFF8 && guard < 65536; ++guard) {
+        UINTN chunk = csize;
+        if (chunk > fsize - done) chunk = fsize - done;
+        s = bio_read(bio, data0 + (uint64_t)(c - 2) * spc, csize, cbuf);
+        if (EFI_ERROR(s)) goto fail;
+        ai_memcpy(kbuf + done, cbuf, chunk);
+        done += chunk;
+        s = bio_read(bio, fat0 + (c * 4) / 512, 512, sec);
+        if (EFI_ERROR(s)) goto fail;
+        c = rd32(sec + (c * 4) % 512) & 0x0FFFFFFF;
+    }
+    if (done < fsize) { dbg_mark('r'); s = EFI_DEVICE_ERROR; goto fail; }
+
+    *out = kbuf;
+    *out_size = fsize;
+    g_bs->free_pool(sec);
+    g_bs->free_pool(cbuf);
+    dbg_mark('U');                      /* 内核已完整读入 */
+    return EFI_SUCCESS;
+
+fail:
+    if (kbuf) g_bs->free_pool(kbuf);
+    if (cbuf) g_bs->free_pool(cbuf);
+    if (sec)  g_bs->free_pool(sec);
+    return s;
+}
+
 /* 从 SimpleFileSystem 协议实例读入 AIKERNEL.ELF */
 static EFI_STATUS load_from_fs(struct efi_simple_file_system_protocol *fs,
                                void **out, UINTN *out_size)
@@ -161,6 +277,17 @@ static EFI_STATUS read_kernel(EFI_HANDLE image, void **out, UINTN *out_size)
     EFI_STATUS s = g_bs->handle_protocol(
         image, &g_efi_loaded_image_protocol_guid, (void **)&li);
     if (EFI_ERROR(s) || !li) { dbg_mark('1'); return s ? s : EFI_NOT_FOUND; }
+
+    /* 路径 B（优先）：DeviceHandle 上的 BlockIo 自读 FAT32。
+       只依赖 handle_protocol，绕开固件卷枚举与 SimpleFS 协议安装位置。 */
+    struct efi_block_io_protocol *bio = NULL;
+    s = g_bs->handle_protocol(li->device_handle,
+                              &g_efi_block_io_protocol_guid, (void **)&bio);
+    dbg_mark('V');
+    if (!EFI_ERROR(s) && bio) {
+        s = fat_read_kernel(bio, out, out_size);
+        if (!EFI_ERROR(s)) { dbg_mark('W'); return EFI_SUCCESS; }
+    }
 
     /* 路径 0：LocateProtocol 直接取 SimpleFileSystem 实例。
        该函数指针偏移 0x140 也用于 collect_framebuffer，最少依赖。 */
