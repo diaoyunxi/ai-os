@@ -166,11 +166,14 @@ jobs:
             python3 -m pip install --quiet --user virt-firmware || true
             VFW="$(python3 -c 'import site; print(site.getuserbase())')/bin/virt-fw-vars"
             if [[ -x "$VFW" ]]; then
-              # --inplace 不能与 -i 同时用（源码会直接报错退出）
-              "$VFW" --inplace build/OVMF_VARS.fd \
-                --append-boot-filepath '\EFI\BOOT\BOOTX64.EFI' -p \
+              # 纯 FilePath 启动项与 OVMF 的短 HD 启动项都会让 LoadImage 返回
+              # EFI_UNSUPPORTED；这里把 OVMF 探测出的硬件路径补全为
+              # PciRoot/.../HD(1,GPT,...)/\EFI\BOOT\BOOTX64.EFI 的完整路径。
+              PYTHONPATH="$(python3 -c 'import site; print(site.getusersitepackages())')" \
+                python3 tools/inject_boot_entry.py build/OVMF_VARS.fd \
                 > build/vars.txt 2> build/vars.err || true
               cat build/vars.err
+              "$VFW" -i build/OVMF_VARS.fd -p >> build/vars.txt 2>> build/vars.err || true
               echo "::notice::OVMF vars after boot entry injection:"
               while IFS= read -r line; do echo "::notice::vars: $line"; done < <(head -40 build/vars.txt)
             else
