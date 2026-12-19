@@ -205,7 +205,7 @@ jobs:
             echo "==> real boot pass (with injected boot entry)"
             timeout 45s qemu-system-x86_64 "${QARGS[@]}" \
               -serial file:build/serial.log \
-              -d int,cpu_reset,guest_errors,in_asm -D build/qemu_int.log \
+              -d int,cpu_reset,guest_errors -D build/qemu_int.log \
               2>build/qemu.err
             QRC=$?
             set -e

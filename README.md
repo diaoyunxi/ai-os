@@ -457,3 +457,10 @@ ABI 只破坏 `rax/rcx/r11`，其余寄存器必须原样交还用户态。编�
   ELF 纳入回归（允许 x86-64 基线 SSE2，拒绝 VEX/EVEX、BMI1/2、AVX）。
 - 无 XSAVE 的 CPU（`qemu64`）上 `proc_hw_enable_simd` 现在设置
   CR4.OSFXSR/OSXMMEXCPT，让 gcc 常用的 `movaps/pxor` 清零序列不会 #UD。
+
+### 最终实机验收
+
+QEMU/OVMF 端到端引导已打通：20/20 冒烟标记全部命中，包括
+`AI OS first token: 11 (from 1:/TINY.GGUF)`。开机自检的 `probe_ok` 正常
+退出、`probe_bad` 被 #PF 单独杀掉，GGUF 推理探针以 `exit(0)` 结束，
+无 #UD、无 Triple fault。四个 CI job 全部 success。
