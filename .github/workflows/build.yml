@@ -49,7 +49,7 @@ jobs:
           echo "::notice::entries: ELF=$(readelf -h build/bootx64.so | grep 'Entry point') PE=$(objdump -f build/BOOTX64.EFI | grep -i 'start address')"
           echo "::notice::PE sections: $(objdump -h build/BOOTX64.EFI | grep -E '^ *[0-9]+ ' | tr '\n' '|')"
           for t in test-net test-wifi test-wifi-flow test-fs test-shell \
-                   test-persist test-proc test-pmm test-vm-fallback test-lfn test-gs test-usercall test-gguf test-efi; do
+                   test-persist test-proc test-pmm test-vm-fallback test-lfn test-gs test-libm test-ggml-scalar test-usercall test-gguf test-efi; do
             echo "::group::$t"
             if make "$t" > /tmp/mk.log 2>&1; then
               echo "::endgroup::"
@@ -243,6 +243,7 @@ jobs:
           check "AI OS | kernel @ "
           check "autorun: spawning GGUF inference ring3 probe"
           check "AI OS first token: 11"
+          check "GGML scalar ops: PASS (9/9)"
           check "AI OS is up"
           check "rtl8139:"
           check "net: stack = eth/arp/ipv4/icmp/udp/tcp/dns/dhcp"

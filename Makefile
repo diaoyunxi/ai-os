@@ -2,6 +2,8 @@
 # 交叉目标与 flags 全部集中在 toolchain/targets.mk
 include toolchain/targets.mk
 
+GIT ?= git -c safe.directory=$(CURDIR)
+
 BUILD ?= build
 
 KERNEL_OBJS := $(BUILD)/kernel/entry.o $(BUILD)/kernel/kmain.o \
@@ -37,7 +39,7 @@ USER_CFLAGS   := -O2 -ffreestanding -fno-builtin -fno-pic -fno-pie \
 USER_CXXFLAGS := -std=c++17 -fno-exceptions -fno-rtti -nostdinc++ \
                  -I$(CROSS_SYSROOT)/usr/include/cxx
 
-.PHONY: all clean inspect cmake-kernel font cross-user test-net test-wifi test-wifi-flow test-fs test-shell test-persist test-proc test-usercall test-gguf
+.PHONY: all clean test-libm test-ggml-scalar inspect cmake-kernel font cross-user test-net test-wifi test-wifi-flow test-fs test-shell test-persist test-proc test-usercall test-gguf
 
 all: $(BUILD)/ai-os.img
 
@@ -186,6 +188,26 @@ test-lfn:
 		kernel/fs/fat.c kernel/fs/ext.c kernel/fs/ntfs.c \
 		-o $(BUILD)/test_lfn
 	$(BUILD)/test_lfn $(BUILD)/lfn.img
+
+# ggml 风格标量算子：宿主数值回归（独立 double 参考 + 真实算子源码）
+test-ggml-scalar: test-libm
+	$(PYTHON) tools/make_ggml_ref.py
+	$(CC) -O2 -std=gnu11 -I toolchain/sysroot/include -I user \
+		-c user/ggml_core.c -o $(BUILD)/ggml_core_host.o
+	$(CC) -O2 -std=gnu11 -I user tools/test_ggml_scalar.c \
+		$(BUILD)/ggml_core_host.o $(BUILD)/libm_host.o -lm \
+		-o $(BUILD)/test_ggml_scalar
+	$(BUILD)/test_ggml_scalar
+	$(GIT) diff --exit-code -- user/ggml_ref.h user/ggml_inputs.h
+
+# sysroot libm 子集：与宿主 libm 做数值比对（符号重命名避免 glibc 冲突）
+LIBM_RENAME := -Dfabsf=ai_fabsf -Dcopysignf=ai_copysignf -Dsqrtf=ai_sqrtf -Dfloorf=ai_floorf -Dceilf=ai_ceilf -Dtruncf=ai_truncf -Droundf=ai_roundf -Dfmaf=ai_fmaf -Dfmodf=ai_fmodf -Dfrexpf=ai_frexpf -Dldexpf=ai_ldexpf -Dmodff=ai_modff -Dexpf=ai_expf -Dexp2f=ai_exp2f -Dlogf=ai_logf -Dlog2f=ai_log2f -Dpowf=ai_powf -Dtanhf=ai_tanhf -Dsinf=ai_sinf -Dcosf=ai_cosf -Dhypotf=ai_hypotf -Dcoshf=ai_coshf
+test-libm:
+	$(CC) -O2 -std=gnu11 -I toolchain/sysroot/include $(LIBM_RENAME) \
+		-c toolchain/sysroot/src/libm.c -o $(BUILD)/libm_host.o
+	$(CC) -O2 -std=gnu11 tools/test_libm.c $(BUILD)/libm_host.o -lm \
+		-o $(BUILD)/test_libm
+	$(BUILD)/test_libm
 
 # syscall GS 平衡回归（EXIT/YIELD 不返回路径必须 swapgs）
 test-gs:

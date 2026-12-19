@@ -33,12 +33,14 @@ gcc -std=gnu11 "${TARGET_FLAGS[@]}" "${INC[@]}" \
     -c "$ROOT/toolchain/sysroot/src/libc.c" -o "$TMP/libc.o"
 gcc -std=gnu11 "${TARGET_FLAGS[@]}" "${INC[@]}" \
     -c "$ROOT/toolchain/sysroot/src/crt0.S" -o "$TMP/crt0.o"
+gcc -std=gnu11 "${TARGET_FLAGS[@]}" "${INC[@]}" \
+    -c "$ROOT/toolchain/sysroot/src/libm.c" -o "$TMP/libm.o"
 
 build() { # build <out> <compiler> <flags...> <srcs...>
     local out="$1" cc="$2"; shift 2
     echo "==> compile $(basename "$out") for AI OS"
     "$cc" "$@" "${TARGET_FLAGS[@]}" "${INC[@]}" \
-        "$TMP/crt0.o" "$TMP/libc.o" -o "$out"
+        "$TMP/crt0.o" "$TMP/libc.o" "$TMP/libm.o" -o "$out"
 }
 
 build "$OUT/hello.elf" gcc -std=gnu11 "$ROOT/user/hello.c"
@@ -46,11 +48,11 @@ build "$OUT/hello_cpp.elf" g++ "${CXXFLAGS[@]}" "$ROOT/user/hello.cpp"
 echo "==> compile mini_std.elf (C++17 mini-std, no libstdc++)"
 g++ "${CXXFLAGS[@]}" "${TARGET_FLAGS[@]}" "${INC[@]}" \
     "$ROOT/user/mini_std.cpp" "$ROOT/toolchain/sysroot/src/cxxabi.cpp" \
-    "$TMP/crt0.o" "$TMP/libc.o" -o "$OUT/mini_std.elf"
+    "$TMP/crt0.o" "$TMP/libc.o" "$TMP/libm.o" -o "$OUT/mini_std.elf"
 build "$OUT/shell.elf" gcc -std=gnu11 \
     "$ROOT/user/shell.c" "$ROOT/user/aish_core.c"
 build "$OUT/gguf_infer.elf" gcc -std=gnu11 \
-    "$ROOT/user/gguf_infer.c" "$ROOT/user/infer_core.c"
+    "$ROOT/user/gguf_infer.c" "$ROOT/user/infer_core.c" "$ROOT/user/ggml_core.c"
 
 echo "==> verify ELF64 / x86-64 / ET_EXEC / load base / entry / symbols"
 for f in "$OUT/hello.elf" "$OUT/hello_cpp.elf" "$OUT/mini_std.elf" \

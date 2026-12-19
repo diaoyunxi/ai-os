@@ -23,8 +23,9 @@ echo "==> cross-compile crt0.o / libc.a with $CC"
 "$CC" $CFLAGS -I"$SYSROOT/usr/include" -c "$ROOT/toolchain/sysroot/src/crt0.S" -o "$TMP/crt0.o"
 "$CC" $CFLAGS -I"$SYSROOT/usr/include" -c "$ROOT/toolchain/sysroot/src/libc.c" -o "$TMP/libc.o"
 cp "$TMP/crt0.o" "$SYSROOT/usr/lib/crt0.o"
+"$CC" $CFLAGS -I"$SYSROOT/usr/include" -c "$ROOT/toolchain/sysroot/src/libm.c" -o "$TMP/libm.o"
 "$AR" rcs "$SYSROOT/usr/lib/libc.a" "$TMP/libc.o"
-"$AR" rcs "$SYSROOT/usr/lib/libm.a"     # 空归档，满足 -lm
+"$AR" rcs "$SYSROOT/usr/lib/libm.a" "$TMP/libm.o"   # ggml 标量后端所需单精度 libm
 
 echo "==> cross-compile mini-std C++ ABI -> libai_cxx.a"
 "$CC" $CFLAGS -x c++ -std=c++17 -fno-exceptions -fno-rtti \

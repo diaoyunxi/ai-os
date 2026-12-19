@@ -10,7 +10,7 @@ FAT12/16/32 · ext2/3/4 · NTFS 读写驱动**、**仿 zsh 的 AI Shell (aish)**
 **进程隔离（四级页表/ring3/TSS/抢占调度/ELF 加载器）**、
 **用户态 hosted 能力（文件 IO / 真 mmap / sbrk 分配器 / 单调时钟 / pthread 桩 /
 mini-std C++17 标准库）+ 真实 GGUF 解析与最小推理核心**、CI 与交叉移植流水线。
-尚略：llama.cpp 本体移植、fork/exec 系统调用、信号、SMP、按需分页与写时复制。
+尚略：llama.cpp 本体移植、主流量化与 tokenizer、fork/exec 系统调用、信号、SMP、按需分页与写时复制。
 
 ## 快速开始
 
@@ -166,7 +166,19 @@ FAT32 盘的 `TINY.GGUF`。CI 生成 `model.img` 并把 QEMU 内存提到 1024 M
 读文件 → 解析 GGUF → 反量化 → 出 token → 串口打印），CI 的 QEMU 冒烟据此做
 端到端验收；没有该卷时完全跳过。
 
-**仍未完成**：llama.cpp/ggml 本体编译与逐 token 一致验证、mmap 的按需分页（当前是一次性读入物理页）、多核/真线程/futex、完整 libstdc++ 与异常、任意 GGUF 模型加载（仅支持 ai-tiny 架构与 U32/STR KV 类型）。
+**libm 子集 + ggml 风格标量算子（P3 阶段）**：`toolchain/sysroot/src/libm.c`
+补齐 ggml 标量后端所需 22 个单精度数学函数与 IEEE binary16 转换（无 AVX/FMA，
+只用 x86-64 基线 + SSE2），`make test-libm` 逐函数与宿主 libm 比对 17 项全过；
+`user/ggml_core.c` 实现 Q8_0/Q4_0 反量化、fp16 转换、RMSNorm、softmax、SiLU、
+GEMV、add、mul 共 9 个算子，`tools/make_ggml_ref.py` 用纯 Python 双精度生成
+独立参考值，`make test-ggml-scalar` 再用宿主 double 重算验证参考值本身。
+同一份算子源码交叉进 `gguf_infer.elf`，开机在 ring3 打印
+`GGML scalar ops: PASS (9/9)`，CI 冒烟把它列为硬标记。
+
+**仍未完成**：llama.cpp/ggml 本体编译与逐 token 一致验证、主流量化（Q4_K 等）、
+tokenizer/KV cache/采样器、mmap 的按需分页（当前是一次性读入物理页）、
+多核/真线程/futex、完整 libstdc++ 与异常、任意 GGUF 模型加载
+（仅支持 ai-tiny 架构与 U32/STR KV 类型）。
 
 ## AI Shell（仿 zsh 的 aish）
 

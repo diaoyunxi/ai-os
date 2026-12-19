@@ -1,9 +1,18 @@
 #pragma once
 #include <math.h>
 namespace std {
-using ::fabs; using ::floor; using ::ceil; using ::sqrt; using ::pow; using ::log; using ::exp; using ::fmod;
-inline double sin(double x){return __builtin_sin(x);} inline double cos(double x){return __builtin_cos(x);}
-inline float sinf(float x){return __builtin_sinf(x);} inline float cosf(float x){return __builtin_cosf(x);}
-inline double round(double x){return __builtin_round(x);} inline double log2(double x){return __builtin_log2(x);}
-inline bool isnan(double x){return x!=x;} inline bool isinf(double x){return __builtin_isinf(x);}
+using ::fabs;  using ::floor; using ::ceil;  using ::sqrt;
+using ::pow;   using ::log;   using ::exp;   using ::fmod;
+using ::fabsf; using ::floorf; using ::ceilf; using ::sqrtf;
+using ::powf;  using ::logf;  using ::expf;  using ::fmodf;
+using ::tanhf; using ::sinf;  using ::cosf;  using ::roundf;
+using ::truncf; using ::hypotf; using ::copysignf; using ::fmaf;
+inline double sin(double x){return __builtin_sin(x);}
+inline double cos(double x){return __builtin_cos(x);}
+inline double round(double x){return __builtin_round(x);}
+inline double log2(double x){return __builtin_log2(x);}
+inline float  log2f(float x){return ::log2f(x);}
+inline float  exp2f(float x){return ::exp2f(x);}
+inline bool isnan(double x){return x!=x;}
+inline bool isinf(double x){return __builtin_isinf(x);}
 }
