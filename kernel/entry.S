@@ -7,6 +7,15 @@
 _start:
     cli
     cld
+    /* 最早探针：直接写 QEMU isa-debugcon，不依赖 console_init/固件协议。
+       'Z' 出现即证明 UEFI 引导程序已成功跳入内核入口。 */
+    movb    $0x5a, %al              /* 'Z' */
+    movw    $0x402, %dx
+    outb    %al, %dx
+    movb    $0x0d, %al
+    outb    %al, %dx
+    movb    $0x0a, %al
+    outb    %al, %dx
     subq    $8, %rsp                /* 修正栈对齐后再 call C 函数 */
     call    kmain
 1:

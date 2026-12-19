@@ -34,6 +34,7 @@ static void scroll(void)
 
 void console_init(void)
 {
+    outb(0x402, 'Y'); outb(0x402, '\r'); outb(0x402, '\n');
     outb(COM1 + 1, 0x00);      /* 关中断 */
     outb(COM1 + 3, 0x80);      /* DLAB */
     outb(COM1 + 0, 0x01);      /* 除数 1 -> 115200 */
@@ -44,6 +45,7 @@ void console_init(void)
     for (unsigned i = 0; i < VGA_ROWS * VGA_COLS; ++i)
         vga[i] = (uint16_t)(VGA_ATTR << 8 | ' ');
     g_row = g_col = 0;
+    outb(0x402, 'X'); outb(0x402, '\r'); outb(0x402, '\n');
 }
 
 void console_set_sink(console_sink_t fn) { g_sink = fn; }
