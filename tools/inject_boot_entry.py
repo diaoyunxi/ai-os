@@ -6,9 +6,11 @@ MEDIA_FILEPATH_DP），BdsDxe 用 LoadImage(BootPolicy=TRUE) 加载时返回
 EFI_UNSUPPORTED。virt-fw-vars 的 --append-boot-filepath 生成的是纯
 FilePath 节点（同样没有硬件前缀），也会 Unsupported。
 
-正确做法是保留 OVMF 自己探测出来的硬件路径（PciRoot/.../HD(1,GPT,...)），
-在末尾追加一个 MEDIA_FILEPATH_DP 节点指向 \\EFI\\BOOT\\BOOTX64.EFI，
-并把该项设为 BootOrder 的唯一项。这正是 UEFI 规范的正常启动项形式。
+正确做法：新建一个「手动」启动项（Boot0099，OptionalData 为空，不带
+mBmAutoCreateBootOptionGuid），设备路径复制 OVMF 探测出的硬件路径
+（PciRoot/Pci/Msg(ATA)）并追加 MEDIA_FILEPATH_DP 节点，设为 BootOrder 唯一项。
+不能修改 OVMF 自动项：EfiBootManagerRefreshAllBootOption 会把带 auto GUID
+且路径与枚举结果不符的项删掉再重建，注入的 FilePath 会被覆盖。
 
 用法： python3 tools/inject_boot_entry.py build/OVMF_VARS.fd
 """
@@ -55,18 +57,26 @@ def main(path):
         print('writes Boot#### entries before injecting the file path node.')
         return 2
     name, idx, var, entry = chosen
+    # 复制硬件路径节点，末尾补 FilePath；不改动 OVMF 自动项本身
+    dp = devpath.DevicePath()
+    for el in entry.devicepath:
+        dp.append(devpath.DevicePathElem(bytes(el)))
     fp = devpath.DevicePathElem()
     fp.set_filepath(FILEPATH)
-    entry.devicepath.append(fp)
-    var.data = bytes(entry)
-    var.update_time()
-    print('patched %s: %s' % (name, entry))
+    dp.append(fp)
+
+    opt = 'Boot0099'
+    manual = vl.get(opt)
+    if manual is None:
+        manual = vl.create(opt)
+    manual.set_boot_entry(bootentry.LOAD_OPTION_ACTIVE, 'AI OS', dp)
+    print('created %s: title="AI OS" devpath=%s (source %s)' % (opt, dp, name))
 
     order = vl.get('BootOrder')
     if order is None:
         order = vl.create('BootOrder')
-    order.set_boot_order([idx])
-    print('BootOrder = %04X' % idx)
+    order.set_boot_order([0x99])
+    print('BootOrder = 0099')
 
     varstore.write_varstore(path, vl)
     print('wrote', path)
