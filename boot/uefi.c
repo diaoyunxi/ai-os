@@ -575,22 +575,28 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE image, struct efi_system_table *st)
     struct ai_boot_info *bi = NULL;
     s = g_bs->allocate_pool(EfiLoaderData, sizeof(*bi), (void **)&bi);
     if (EFI_ERROR(s)) die(L"cannot allocate boot info", s);
+    dbg_mark('f');                  /* boot_info 已分配 */
     ai_memset(bi, 0, sizeof(*bi));
     bi->magic = AI_BOOT_MAGIC;
     bi->version = AI_BOOT_VERSION;
     bi->kernel_phys_start = klo;
     bi->kernel_phys_end = khi;
     collect_framebuffer(bi);
+    dbg_mark('g');                  /* GOP 帧缓冲信息收集完成 */
     collect_boot_media(image, bi);
+    dbg_mark('h');                  /* 启动介质信息收集完成 */
 
     /* 内核栈：64 KiB，SysV ABI 要求栈顶 16 字节对齐 */
     uint64_t stack = 0;
     s = g_bs->allocate_pages(AllocateAnyPages, EfiLoaderData, 16, &stack);
     if (EFI_ERROR(s)) die(L"cannot allocate kernel stack", s);
     uint64_t stack_top = stack + 16 * PAGE_SIZE;
+    dbg_mark('i');                  /* 内核栈已分配 */
 
     efi_print(L"AI OS | kernel @ ");
+    dbg_mark('j');
     efi_print_hex(entry);
+    dbg_mark('k');
     efi_print(L", leaving UEFI...\r\n");
     dbg_mark('F');                  /* 即将 ExitBootServices */
 
