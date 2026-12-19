@@ -49,10 +49,11 @@ jobs:
           for t in test-net test-wifi test-wifi-flow test-fs test-shell \
                    test-persist test-proc test-usercall test-gguf test-efi; do
             echo "::group::$t"
-            if make "$t"; then
+            if make "$t" > /tmp/mk.log 2>&1; then
               echo "::endgroup::"
             else
               echo "::error::make $t failed"
+              tail -12 /tmp/mk.log | while IFS= read -r l; do echo "::error::$l"; done
               echo "::endgroup::"
               exit 1
             fi
