@@ -280,7 +280,9 @@ uint64_t proc_sys_sbrk(int64_t inc)
     for (uint64_t va = old; va < end; va += VM_PAGE) {
         uint64_t page = va & ~0xfffULL;
         uint32_t f = 0;
-        if (vm_lookup(p->vm, page, (uint64_t *)0, &f) == 0) continue;
+        /* 0..1GiB 有 supervisor 直接映射，vm_lookup 会成功但无 VM_U；
+           只有真正的用户页才算已映射，其余要由 vm_map 覆盖/展开。 */
+        if (vm_lookup(p->vm, page, (uint64_t *)0, &f) == 0 && (f & VM_U)) continue;
         void *pa = pmm_alloc(1);
         if (!pa) break;
         if (vm_map(p->vm, page, (uint64_t)(uintptr_t)pa, VM_U | VM_W)) {

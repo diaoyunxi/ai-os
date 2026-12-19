@@ -72,7 +72,25 @@ int main(void)
     CHECK(s != NULL, "用户地址空间可创建");
     for (uint32_t i = 1; i < 4; ++i)
         CHECK(s->pdpt[i] == pdpt[i], "用户空间共享内核 1..4GiB 映射");
+    uint64_t *kpd = (uint64_t *)(uintptr_t)(pdpt[0] & PTE_ADDR);
+    for (uint32_t i = 0; i < 512; ++i)
+        CHECK(s->pd[i] == kpd[i] && !(s->pd[i] & PTE_U),
+              "0..1GiB 全部复制为 supervisor-only，中断栈可用");
     CHECK(s->cr3 != vm_kernel_cr3(), "用户空间有独立 CR3");
+
+    /* 在 supervisor 大页上建立用户页：应展开 PT，且不影响同区间其他内核页 */
+    uint64_t *phys = (uint64_t *)pmm_alloc(1);
+    CHECK(vm_map(s, 0x400000, (uint64_t)(uintptr_t)phys, VM_U | VM_W) == 0,
+          "vm_map 可展开 supervisor 大页建立用户页");
+    uint32_t fl = 0;
+    CHECK(vm_lookup(s, 0x400000, NULL, &fl) == 0 && (fl & VM_U),
+          "新建用户页具备 U/S=1");
+    CHECK(vm_lookup(s, 0x401000, NULL, &fl) == 0 && !(fl & VM_U),
+          "展开后同区间其余页仍是 supervisor 直接映射");
+    CHECK(vm_check_user(s, 0x401000, 4096) != 0,
+          "用户指针校验拒绝 supervisor 页");
+    CHECK(vm_check_user(s, 0x400000, 4096) == 0,
+          "用户指针校验接受自己的页");
     vm_space_destroy(s);
 
     /* 销毁用户空间后内核共享表必须仍然有效 */

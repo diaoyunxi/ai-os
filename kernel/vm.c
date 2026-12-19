@@ -112,12 +112,15 @@ struct vm_space *vm_space_create(void)
     s->pdpt[0] = entry((uint64_t)(uintptr_t)s->pd, VM_U | VM_W | VM_X);
     s->pml4[0] = entry((uint64_t)(uintptr_t)s->pdpt, VM_U | VM_W | VM_X);
 
-    /* 复制内核区大页项（含镜像可执行页），其余留空 = 无映射 */
-    for (uint32_t i = 0; i < 512; ++i) {
-        uint64_t phys = (uint64_t)i * VM_BIG2M;
-        if (phys < g_kernel_hi) s->pd[i] = g_kernel_pd[i];
-        else s->pd[i] = 0;
-    }
+    /* 0..1GiB 的 512 个 2MiB 大页全部复制。它们在内核 pd 里都是
+       U/S=0（supervisor-only，NX=1，仅镜像大页可执行），用户态访问会 #PF，
+       隔离性由叶子权限保证，无需留空。
+       必须完整复制：UEFI 提供的内核栈、IDT/GDT、内核 BSS 都在这一段，
+       ring3->ring0 中断时 CPU 用的是「当前 cr3」去压 TSS.RSP0 的栈帧，
+       若这些页在用户 cr3 下未映射会立刻 #PF -> #DF -> Triple fault。
+       用户私有页由 vm_map 把对应 PD 大页项展开成 PT 后单独映射。 */
+    for (uint32_t i = 0; i < 512; ++i)
+        s->pd[i] = g_kernel_pd[i];
     s->cr3 = (uint64_t)(uintptr_t)s->pml4;
     s->maps = 0;
     return s;
@@ -132,7 +135,10 @@ void vm_space_destroy(struct vm_space *s)
             if ((e & PTE_P) && !(e & PTE_PS)) {          /* 4KiB 细页表 */
                 uint64_t *pt = (uint64_t *)(uintptr_t)(e & PTE_ADDR);
                 for (uint32_t j = 0; j < 512; ++j)
-                    if (pt[j] & PTE_P) pmm_free((void *)(uintptr_t)(pt[j] & PTE_ADDR), 1);
+                    /* 只释放用户私有页；展开出来的 supervisor 直接映射页
+                       属于内核物理内存，绝不能回收。 */
+                    if ((pt[j] & PTE_P) && (pt[j] & PTE_U))
+                        pmm_free((void *)(uintptr_t)(pt[j] & PTE_ADDR), 1);
                 pmm_free(pt, 1);
             }
         }
@@ -151,8 +157,17 @@ int vm_map(struct vm_space *s, uint64_t va, uint64_t pa, uint32_t flags)
     uint32_t pti = (uint32_t)((va >> 12) & 0x1ff);
     uint64_t e = s->pd[pdi];
     uint64_t *pt;
-    if (e & PTE_P) {
-        if (e & PTE_PS) return -1;                       /* 内核大页区，禁止覆盖 */
+    if (e & PTE_PS) {
+        /* 内核直接映射大页：展开成 512 个同权限的 4KiB supervisor 页，
+           这样内核态仍能访问这段物理内存，同时腾出 PT 项给用户页。 */
+        pt = (uint64_t *)pmm_alloc(1);
+        if (!pt) return -1;
+        uint64_t base = e & PTE_ADDR;
+        uint32_t f = entry_flags(e);
+        for (uint32_t j = 0; j < 512; ++j)
+            pt[j] = entry(base + (uint64_t)j * VM_PAGE, f);
+        s->pd[pdi] = entry((uint64_t)(uintptr_t)pt, VM_U | VM_W | VM_X);
+    } else if (e & PTE_P) {
         pt = (uint64_t *)(uintptr_t)(e & PTE_ADDR);
     } else {
         pt = (uint64_t *)pmm_alloc(1);
@@ -160,7 +175,9 @@ int vm_map(struct vm_space *s, uint64_t va, uint64_t pa, uint32_t flags)
         s->pd[pdi] = entry((uint64_t)(uintptr_t)pt, VM_U | VM_W | VM_X);
         /* PD 项放开 U/W/NX，由 PT 项（叶子）决定最终权限 */
     }
-    if (pt[pti] & PTE_P) return -1;                      /* 已映射 */
+    /* 展开出来的 supervisor 直接映射项（无 PTE_U）不是用户映射，可覆盖；
+       只有真正的用户页才算「已映射」。 */
+    if ((pt[pti] & PTE_P) && (pt[pti] & PTE_U)) return -1;
     pt[pti] = entry(pa, (flags & (VM_U | VM_W | VM_X)) | VM_U);
     ++s->maps;
     return 0;

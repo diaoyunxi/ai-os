@@ -120,9 +120,12 @@ int main(void)
         (((uint64_t *)(uintptr_t)(kpml4[0] & PTE_ADDR))[0] & PTE_ADDR);
     CHECK((kpd[128] & PTE_PS) && (kpd[128] & PTE_NX),
           "non-code kernel huge page is NX=1 (W^X)");
-    CHECK(vm_lookup(s1, 0x400000, &pa1, &f1) != 0 &&
-          vm_lookup(s2, 0x400000, &pa1, &f1) != 0,
-          "user VA 0x400000 unmapped until loaded");
+    /* 用户 VA 区间现在预置了 supervisor-only 的 2MiB 直接映射（供中断栈用），
+       vm_lookup 会成功，但必须不带 VM_U，即用户态不可访问。 */
+    CHECK(vm_lookup(s1, 0x400000, &pa1, &f1) == 0 && !(f1 & VM_U) &&
+          vm_lookup(s2, 0x400000, &pa2, &f2) == 0 && !(f2 & VM_U) &&
+          vm_check_user(s1, 0x400000, 4096) != 0,
+          "user VA 0x400000 mapped supervisor-only until loaded");
 
     /* ---- 用户页映射与权限 ---- */
     void *physA = pmm_alloc(1), *physB = pmm_alloc(1);
