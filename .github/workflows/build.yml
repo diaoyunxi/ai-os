@@ -225,13 +225,14 @@ jobs:
           cat build/serial.log build/debugcon.log > build/smoke.log
           echo "===== smoke.log (serial $(wc -c < build/serial.log)B + debugcon $(wc -c < build/debugcon.log)B) ====="
           cat build/smoke.log
-          total=0; pass=0
+          total=0; pass=0; missing=""
           check() {
             total=$((total + 1))
             if grep -qF "$1" build/smoke.log; then
               pass=$((pass + 1)); echo "PASS: $1"
             else
               echo "FAIL: $1"
+              missing="$missing[$1]"
             fi
           }
           check "AI OS | UEFI bootloader"
@@ -255,6 +256,8 @@ jobs:
           check "killed by exception vector 14"
           check "fault_addr=0x100000"
           echo "::notice::QEMU smoke serial markers: $pass/$total"
+          echo "::notice::missing markers: ${missing:-none}"
+          echo "::notice::debugcon tail: $(tail -c 700 build/debugcon.log | cat -v | tr '\n' '|')"
           if (( pass < total )); then
             echo "::warning::some serial markers missing; firmware/hardware smoke is best effort (see serial.log)"
           fi
