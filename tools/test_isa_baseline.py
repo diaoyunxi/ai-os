@@ -32,8 +32,13 @@ def check(path, allow_sse=False):
             bad.append(line.strip())
     # 额外扫描裸字节：C4/C5 开头的 VEX 前缀（基线代码不应出现）
     for line in out.splitlines():
-        m = re.match(r'^\s*[0-9a-f]+:\s+((?:[0-9a-f]{2}\s+)+)', line)
+        m = re.match(r'^\s*[0-9a-f]+:\s+((?:[0-9a-f]{2}\s+)+)(.*)$', line)
         if not m:
+            continue
+        # (bad) 是 objdump 把链入代码段的 .rodata 数据字节误当指令反汇编，
+        # 例如 c5 45 12 00；它不是真实 VEX 指令，跳过避免误判。
+        # 真实 VEX 指令 objdump 会解出 v* 助记符，已由上面 DENY 捕获。
+        if '(bad)' in m.group(2):
             continue
         bs = bytes.fromhex(m.group(1).strip())
         # 只检查指令首字节：C4/C5 作为 LDS/BOUND 在 64 位模式非法，
