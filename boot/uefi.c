@@ -73,16 +73,15 @@ static void efi_print(const CHAR16 *s)
     serial_puts(s);
 }
 
+/* 逐字符直接输出，不构造栈上 UCS-2 缓冲：die() 常在异常路径上调用，
+   栈缓冲 + efi_print 的二次调用在固件环境下可能停摆，导致连状态码都丢掉。 */
 static void efi_print_hex(uint64_t v)
 {
-    CHAR16 buf[19];
-    buf[0] = L'0'; buf[1] = L'x';
-    for (int i = 0; i < 16; ++i) {
-        uint8_t n = (uint8_t)((v >> (60 - 4 * i)) & 0xf);
-        buf[2 + i] = (CHAR16)(n < 10 ? L'0' + n : L'A' + n - 10);
-    }
-    buf[18] = 0;
-    efi_print(buf);
+    static const char digits[] = "0123456789ABCDEF";
+    serial_char('0');
+    serial_char('x');
+    for (int i = 0; i < 16; ++i)
+        serial_char((uint8_t)digits[(v >> (60 - 4 * i)) & 0xf]);
 }
 
 static void efi_halt(void)
@@ -111,11 +110,11 @@ static EFI_STATUS load_from_volume(EFI_HANDLE h, void **out, UINTN *out_size)
     void *buf = NULL;
     EFI_STATUS s = g_bs->handle_protocol(
         h, &g_efi_simple_file_system_protocol_guid, (void **)&fs);
-    if (EFI_ERROR(s) || !fs) return s ? s : EFI_NOT_FOUND;
+    if (EFI_ERROR(s) || !fs) { dbg_mark('a'); return s ? s : EFI_NOT_FOUND; }
     s = fs->open_volume(fs, &vol);
-    if (EFI_ERROR(s)) return s;
+    if (EFI_ERROR(s)) { dbg_mark('b'); return s; }
     s = vol->open(vol, &file, (CHAR16 *)L"AIKERNEL.ELF", EFI_FILE_MODE_READ, 0);
-    if (EFI_ERROR(s)) { vol->close(vol); return s; }
+    if (EFI_ERROR(s)) { dbg_mark('c'); vol->close(vol); return s; }
     dbg_mark('K');                      /* 内核文件已打开 */
 
     UINTN info_size = sizeof(struct efi_file_info) + 64;
