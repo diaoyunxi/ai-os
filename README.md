@@ -7,8 +7,10 @@
 802.11 WiFi 扫描与 WPA2 连接、**全设备磁盘扫描 + MBR/GPT 分区自动识别 +
 FAT12/16/32 · ext2/3/4 · NTFS 读写驱动**、**仿 zsh 的 AI Shell (aish)**、
 **启动设备分区上的完整持久化（日志/设置/状态/历史）**、
-**进程隔离（四级页表/ring3/TSS/抢占调度/ELF 加载器）**、CI 与交叉移植流水线。
-尚略：fork/exec 系统调用、信号、SMP、按需分页与写时复制。
+**进程隔离（四级页表/ring3/TSS/抢占调度/ELF 加载器）**、
+**用户态 hosted 能力（文件 IO / 真 mmap / sbrk 分配器 / 单调时钟 / pthread 桩 /
+mini-std C++17 标准库）+ 真实 GGUF 解析与最小推理核心**、CI 与交叉移植流水线。
+尚略：llama.cpp 本体移植、fork/exec 系统调用、信号、SMP、按需分页与写时复制。
 
 ## 快速开始
 
@@ -22,6 +24,8 @@ make test-fs          # 标准工具生成镜像 -> 真实内核 FS 驱动读写
 make test-shell       # aish 核心语义：历史/补全/变量/别名/管道/重定向/glob
 make test-persist     # 真实 persist.c：固定盘 / ISO / 只读降级三种启动场景
 make test-proc        # 真实 vm.c/proc.c：页表权限/ELF 加载/调度/异常隔离（61 项）
+make test-usercall    # 真实 usercall.c + FS 驱动：文件/mmap/时钟/fd 隔离（26 项）
+make test-gguf        # 真实 GGUF v3 解析 + Q8_0/RMSNorm/GEMV + malloc 回收
 make clean
 ```
 
@@ -131,6 +135,38 @@ fault_addr=0x100000`，且随后系统继续运行。`isolation` 命令可重跑
 用户态程序是静态 ELF，`exec` 仍是 CLI 命令而非 syscall。无 W^X 强制（按 ELF
 段权限决定），内核自身低 2MiB 大页整体可执行。swap 到磁盘、写时复制、按需分页
 均未实现。
+
+## 用户态运行时（llama.cpp 迁移准备）
+
+评估结论：llama.cpp 的"CPU-only 无第三方依赖"只表示不链接外部库，仍需一整套
+hosted libc/POSIX。下面这层把主要缺口补齐，使"目标 ABI 上跑真实计算"成为可能。
+
+| 能力 | 实现 |
+|---|---|
+| syscall | 15 个：WRITE/EXIT/SBRK/YIELD/GETPID/OPEN/CLOSE/READ/LSEEK/FSTAT/CLOCK/MMAP/MUNMAP/THREAD/XCR0，最多 4 个 ABI 参数（r10） |
+| 文件 IO | `kernel/usercall.c` fd 表（按 pid 归属），`fs_pread` 按偏移读（FAT/ext 原生，NTFS 回退）；libc 的 `fopen/fread/fseek/ftell/open/read/lseek/stat` 转发到 syscall |
+| mmap | 真映射：分配物理页、读入文件、挂进进程私有页表，`munmap` 逐页回收；上限 256 MiB |
+| 分配器 | libc 由 1 MiB bump 换成接 `SBRK` 的合并式分配器：显式空闲链表 + 相邻块合并，支持百 MiB 级分配与反复 alloc/free |
+| 时钟 | PIT 100Hz 派生单调纳秒，`clock_gettime`/`gettimeofday`/`time`/`clock` |
+| 线程 | 单核协作式降级：`AI_SYS_THREAD` 同步执行，pthread 桩（无 SMP/futex），`n_threads=1` 语义 |
+| C++ | `toolchain/sysroot/include/cxx/` 37 个纯头 mini-std（vector/string/unordered_map/algorithm/memory/thread/mutex/atomic/chrono/fstream/…）+ `libai_cxx.a`；`-fno-exceptions -fno-rtti` |
+| SIMD | 内核置 CR4.OSXSAVE 与 XCR0[2:1]，`AI_SYS_XCR0` 可查；用户态可用 AVX/AVX2 |
+| 命令行 | 极简 `getopt` 与 `hardware_concurrency=1` |
+
+**真实 GGUF + 推理核心**（路线 A+B 的验证载体，非 llama.cpp 本体）：
+`tools/make_tiny_gguf.py` 生成 GGUF v3（F32 + Q8_0 权重、32 字节对齐、张量偏移按规范对齐）；
+`user/infer_core.c` 用 libc 读文件、解析 KV/张量表、跑
+`tok_embeddings → RMSNorm → Q8_0 反量化 GEMV → argmax`，输出第一个 token。
+同一份源码在宿主编译做交叉验证（`make test-gguf`，期望 token 11，logits 与 Python
+逐步比对一致），在 AI OS 编译成 `gguf_infer.elf`（`exec` 可拉起），模型放第二块
+FAT32 盘的 `TINY.GGUF`。CI 生成 `model.img` 并把 QEMU 内存提到 1024 MiB。
+
+**开机自检**：第二块 FAT32 盘上同时存在 `GGUF_INF.ELF` 与 `TINY.GGUF` 时，
+内核在 "AI OS is up" 后自动 spawn 一个 ring3 进程跑完整链路（用户态 syscall
+读文件 → 解析 GGUF → 反量化 → 出 token → 串口打印），CI 的 QEMU 冒烟据此做
+端到端验收；没有该卷时完全跳过。
+
+**仍未完成**：llama.cpp/ggml 本体编译与逐 token 一致验证、mmap 的按需分页（当前是一次性读入物理页）、多核/真线程/futex、完整 libstdc++ 与异常、任意 GGUF 模型加载（仅支持 ai-tiny 架构与 U32/STR KV 类型）。
 
 ## AI Shell（仿 zsh 的 aish）
 
@@ -295,7 +331,7 @@ AI OS 用户态静态 ELF。CPython 完整链接仍需更完整的 hosted libc�
 
 `.github/workflows/build.yml`：`build`（编译 + 字库重建/缺字断言 +
 `test-net`/`test-wifi`/`test-wifi-flow`/`test-fs`/`test-shell`/`test-persist`/
-`test-proc` + PE/ELF/GPT/FAT32 校验）、
+`test-proc`/`test-usercall`/`test-gguf` + PE/ELF/GPT/FAT32 校验）、
 `smoke`（引导产物 GPT/FAT32/PE/ELF 静态校验必须通过；QEMU+OVMF 实机引导为
 best-effort，逐项报告串口标记 `AI OS is up` / `wifi: selftest PASS` /
 `EAPOL msg3 verified` / `USER A OK` / `killed by exception vector 14` 等，
@@ -331,6 +367,8 @@ qemu-system-x86_64 -m 256M -display none -no-reboot \
 
 - 两个目标均为 freestanding：`x86_64-ai-none-elf`（内核，SysV ABI）与
   `x86_64-ai-none-msabi`（引导，MS ABI / PE32+）；不链接 libc 与 crt。
+- 用户态 ABI 最多 4 个参数（`rdi/rsi/rdx/r10`），第 4 参数不能放 `rcx`；
+  内核入口把 r10 转到 C 调用约定的第 5 参数。
 - 内核启动后由 `vm_init()` 接管页表（恒等映射 0-4GiB 但仅内核态可访问）；
   中断由 PIT、键盘、串口、网卡 IRQ 驱动，编译禁用 red zone 与 SIMD；
   磁盘控制器用轮询不占中断。

@@ -136,6 +136,23 @@ static void fb_num(uint64_t v)
 }
 
 /* 中英双语图形界面：字库见 assets/font_charset.txt + kernel/font_data.c */
+/* 开机自动推理探针：第二块盘的 FAT32 卷上若存在 GGUF_INF.ELF，
+   自动 spawn 一个 ring3 进程，由用户态 libc 经 OPEN/READ/MMAP/SBRK
+   syscall 读 TINY.GGUF 并打印第一个 token。用于 CI 端到端验收；
+   没有该卷/文件时完全跳过，不改变正常启动行为。 */
+static void autorun_gguf_probe(void)
+{
+    static uint8_t elf[262144];
+    uint32_t size = 0; int isdir = 0, got = 0;
+    if (fs_stat("1:/GGUF_INF.ELF", &size, &isdir) || isdir || !size ||
+        size > sizeof(elf)) return;
+    if (fs_stat("1:/TINY.GGUF", &size, &isdir) || isdir || !size) return;
+    if (fs_read_file("1:/GGUF_INF.ELF", elf, sizeof(elf), (uint32_t *)&got) || !got) return;
+    console_puts("autorun: spawning GGUF inference ring3 probe\n");
+    int pid = proc_spawn_elf("gguf_infer", elf, got);
+    if (pid < 0) console_puts("autorun: spawn failed\n");
+}
+
 static void fb_banner(const struct ai_boot_info *bi)
 {
     if (fb_init(bi) != 0) return;
@@ -202,6 +219,7 @@ void kmain(struct ai_boot_info *bi)
     persist_init(bi);          /* 定位启动分区、回读设置、日志/状态落盘 */
     cli_init(bi);              /* 内含 aish (zsh 风格) shell 初始化 */
     console_puts("AI OS is up. network loop running.\n");
+    autorun_gguf_probe();
     if (fb_ready()) {
         fb_set_fg(0x0080ff80u);
         fb_puts("网络协议栈 已就绪，系统 已运行。\n");
