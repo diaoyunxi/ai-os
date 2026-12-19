@@ -42,7 +42,9 @@ static void serial_puts(const CHAR16 *s)
 {
     for (UINTN i = 0; s[i]; ++i) {
         uint8_t c = (uint8_t)(s[i] > 0x7f ? '?' : s[i]);
+        /* 0x3f8 = 串口；0x402 = QEMU isa-debugcon（与固件串口驱动无关的独立通道） */
         __asm__ volatile("outb %b0, %w1" : : "a"(c), "Nd"((uint16_t)0x3f8) : "memory");
+        __asm__ volatile("outb %b0, %w1" : : "a"(c), "Nd"((uint16_t)0x402) : "memory");
     }
 }
 
