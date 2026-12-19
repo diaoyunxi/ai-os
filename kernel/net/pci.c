@@ -38,21 +38,35 @@ int pci_scan(int (*cb)(struct pci_dev *dev, void *ctx), void *ctx)
 {
     int found = 0;
     for (uint16_t slot = 0; slot < 32; ++slot) {
-        struct pci_dev d = {0};
-        d.bus = 0; d.slot = (uint8_t)slot; d.func = 0;
-        uint32_t id = pci_read(&d, 0x00);
-        if (id == 0xffffffffu || !(id & 0xffff)) continue;
-        d.vendor = (uint16_t)id;
-        d.device = (uint16_t)(id >> 16);
-        uint32_t cls = pci_read(&d, 0x08);
-        d.class_code = (uint8_t)(cls >> 24);
-        d.subclass   = (uint8_t)(cls >> 16);
-        d.prog_if    = (uint8_t)(cls >> 8);
-        uint32_t bir = pci_read(&d, 0x3c);
-        d.irq_line = (uint8_t)bir;
-        for (int i = 0; i < 6; ++i) d.bar[i] = pci_read(&d, (uint8_t)(0x10 + 4 * i));
-        ++found;
-        if (cb && cb(&d, ctx)) break;
+        for (uint8_t func = 0; func < 8; ++func) {
+            struct pci_dev d = {0};
+            d.bus = 0; d.slot = (uint8_t)slot; d.func = func;
+            uint32_t id = pci_read(&d, 0x00);
+            if (id == 0xffffffffu || !(id & 0xffff)) {
+                /* func 0 不存在说明整个 slot 空；其余 func 逐一试即可 */
+                if (func == 0) break;
+                continue;
+            }
+            d.vendor = (uint16_t)id;
+            d.device = (uint16_t)(id >> 16);
+            uint32_t cls = pci_read(&d, 0x08);
+            d.class_code = (uint8_t)(cls >> 24);
+            d.subclass   = (uint8_t)(cls >> 16);
+            d.prog_if    = (uint8_t)(cls >> 8);
+            uint32_t bir = pci_read(&d, 0x0c);
+            uint8_t header_type = (uint8_t)((bir >> 16) & 0x7f);
+            uint8_t multifunction = (uint8_t)((bir >> 23) & 1);
+            bir = pci_read(&d, 0x3c);
+            d.irq_line = (uint8_t)bir;
+            for (int i = 0; i < 6; ++i)
+                d.bar[i] = pci_read(&d, (uint8_t)(0x10 + 4 * i));
+            ++found;
+            if (cb && cb(&d, ctx)) return found;
+            /* PIIX3/4 的 IDE 控制器在 00:01.1（func 1），只扫 func 0 会
+               完全看不到磁盘控制器，导致 fs: devices=0。多功能位决定是否继续。 */
+            (void)header_type;
+            if (func == 0 && !multifunction) break;
+        }
     }
     return found;
 }

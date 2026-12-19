@@ -409,3 +409,15 @@ CI 的 QEMU/OVMF 冒烟则停在固件侧：BdsDxe 打印
   BMI2 的 `shlx`（VEX 编码 `c4 e2 51 f7 c1`），而 QEMU 默认 `qemu64` CPU
   不支持 BMI2，引导程序执行到该指令即触发 `#UD` 停摆。`tools/test_isa_baseline.py`
   反汇编 PE 与内核 ELF，拒绝任何 VEX/EVEX、BMI1/2、AVX/SSE 寄存器指令。
+
+### 实机引导最后一轮修复
+
+- **IDT 错误码帧**：x86-64 的 10 个异常（#DF/#TS/#NP/#SS/#GP/#PF/#AC/#CP/#VC/#SX）
+  由 CPU 自动压入错误码。原先 48 个 stub 统一只压向量号，导致 #PF 的错误码
+  被 `struct trap_frame` 当作 `cs`，`proc_on_exception` 判不出 ring3，用户态
+  越权访问被误当作内核异常而整机停机。现在无错误码的向量补压占位 0，
+  `trap_frame` 增加 `errcode`，`iretq` 前弹出 16 字节；
+  `tools/test_idt_frame.py` 反汇编内核校验 48 个 stub 的布局。
+- **PCI 多功能设备**：`pci_scan` 原先只扫 func 0，而 QEMU 的 PIIX3/4 IDE
+  控制器位于 `00:01.1`，所以磁盘驱动完全没被调用（`fs: devices=0`）。
+  现在按 header type 的多功能位扫描 func 0..7，ATA PIO 路径在 QEMU 上真正可用。
