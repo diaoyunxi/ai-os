@@ -255,11 +255,10 @@ jobs:
           check "USER A OK"
           check "killed by exception vector 14"
           check "fault_addr=0x100000"
-          echo "::notice::QEMU smoke serial markers: $pass/$total"
-          echo "::notice::missing markers: ${missing:-none}"
-          echo "::notice::debugcon tail: $(tail -c 700 build/debugcon.log | cat -v | tr '\n' '|')"
           if (( pass < total )); then
-            echo "::warning::some serial markers missing; firmware/hardware smoke is best effort (see serial.log)"
+            echo "::warning::some serial markers missing ($pass/$total): ${missing:-none} | debugcon tail: $(tail -c 600 build/debugcon.log | cat -v | tr '\n' '|')"
+          else
+            echo "::notice::all $total serial markers present"
           fi
 
       - name: Upload smoke diagnostics
