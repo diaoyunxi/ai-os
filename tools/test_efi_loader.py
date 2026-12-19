@@ -95,8 +95,12 @@ def main(path):
         p = sho + i * EFI_IMAGE_SIZEOF_SECTION_HEADER
         vs, va, srd, prd = struct.unpack_from('<IIII', d, p + 8)
         if srd:
-            ok(va >= soh and prd >= soh, 'section %d starts after headers' % i)
-            ok(prd + srd <= len(d), 'section %d raw data within file' % i)
+            ok(va >= soh and prd >= soh,
+               'section %d after headers (va=0x%x prd=0x%x soh=0x%x name=%s)'
+               % (i, va, prd, soh, d[p:p + 8].rstrip(b'\0').decode('latin1')))
+            ok(prd + srd <= len(d),
+               'section %d raw within file (prd=0x%x srd=0x%x len=0x%x)'
+               % (i, prd, srd, len(d)))
         sections.append((va, vs, srd, prd))
     ok(any(va <= entry_rva < va + max(vs, srd) for va, vs, srd, prd in sections),
        'AddressOfEntryPoint inside a loaded section')
