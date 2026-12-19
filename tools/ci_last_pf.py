@@ -9,7 +9,7 @@ import sys
 
 def main(path):
     lines = open(path, errors='replace').read().splitlines()
-    idx = [i for i, l in enumerate(lines) if re.match(r'\s*\d+: v=0e', l)]
+    idx = [i for i, l in enumerate(lines) if re.match(r'\s*\d+: v=[0-9a-f]+', l)]
     if not idx:
         print('::notice::last-PF: none')
         return 0

@@ -18,7 +18,9 @@ TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 mkdir -p "$OUT"
 
-TARGET_FLAGS=(-O2 -ffreestanding -fno-builtin -fno-pic -fno-pie
+# -march=x86-64 锁定基线 ISA：与内核/UEFI 一致，避免宿主 GCC 在 -O2 下
+# 把变量移位优化成 BMI2 的 shlx 等 VEX 指令（QEMU qemu64 不支持会 #UD）。
+TARGET_FLAGS=(-O2 -march=x86-64 -ffreestanding -fno-builtin -fno-pic -fno-pie
               -fno-stack-protector -mno-red-zone -static -nostartfiles
               -nodefaultlibs -T "$ROOT/toolchain/linker/user.ld"
               -Wl,--build-id=none)

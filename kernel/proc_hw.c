@@ -86,7 +86,18 @@ void proc_hw_enable_simd(void)
                      : "a"(1u), "c"(0u));
     const uint32_t CPUID_XSAVE = 1u << 26;
     const uint32_t CPUID_AVX   = 1u << 28;
-    if (!(c & CPUID_XSAVE)) return;
+    /* 无 XSAVE 的 CPU 上 SSE2 仍由 CR4.OSFXSR/OSXMMEXCPT 使能：
+       x86-64 基线含 SSE2，gcc 常用 movaps/pxor 做结构体清零，
+       不置这两位会让 ring3 执行到 SSE 指令直接 #UD。 */
+    const uint64_t CR4_OSFXSR     = 1ULL << 9;
+    const uint64_t CR4_OSXMMEXCPT = 1ULL << 10;
+    if (!(c & CPUID_XSAVE)) {
+        uint64_t cr4 = read_cr4();
+        if ((cr4 & (CR4_OSFXSR | CR4_OSXMMEXCPT)) !=
+            (CR4_OSFXSR | CR4_OSXMMEXCPT))
+            write_cr4(cr4 | CR4_OSFXSR | CR4_OSXMMEXCPT);
+        return;
+    }
 
     uint64_t cr4 = read_cr4();
     if (!(cr4 & CR4_OSXSAVE)) write_cr4(cr4 | CR4_OSXSAVE);

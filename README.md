@@ -449,3 +449,11 @@ ABI 只破坏 `rax/rcx/r11`，其余寄存器必须原样交还用户态。编�
 压栈保存 `r8/r9/r10` 并在 `sysretq` 前逆序恢复；调用号改从栈上读取，
 不再靠 `pop %rdi`。`tools/test_syscall_abi.py` 反汇编内核校验保存/恢复
 顺序，接入 `make test-efi`。
+
+### 用户态 ISA 与 SSE2 使能
+
+- `tools/ci-cross-check.sh` 也加 `-march=x86-64`，用户态 ELF 与内核/UEFI
+  同样锁定基线 ISA；`test_isa_baseline.py --allow-sse` 把 5 个交叉用户态
+  ELF 纳入回归（允许 x86-64 基线 SSE2，拒绝 VEX/EVEX、BMI1/2、AVX）。
+- 无 XSAVE 的 CPU（`qemu64`）上 `proc_hw_enable_simd` 现在设置
+  CR4.OSFXSR/OSXMMEXCPT，让 gcc 常用的 `movaps/pxor` 清零序列不会 #UD。

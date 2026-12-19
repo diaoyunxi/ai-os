@@ -108,6 +108,7 @@ test-efi: $(BUILD)/BOOTX64.EFI
 	$(PYTHON) tools/test_idt_frame.py $(BUILD)/AIKERNEL.ELF
 	$(PYTHON) tools/test_syscall_abi.py $(BUILD)/AIKERNEL.ELF
 	$(PYTHON) tools/test_isa_baseline.py $(BUILD)/BOOTX64.EFI $(BUILD)/AIKERNEL.ELF
+	$(PYTHON) tools/test_isa_baseline.py --allow-sse $(BUILD)/user/*.elf
 	$(PYTHON) tools/test_efi_loader.py $(BUILD)/BOOTX64.EFI
 
 # host 侧协议栈单元测试

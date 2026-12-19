@@ -12,11 +12,11 @@ import sys
 # 超出基线 x86-64 的指令助记符（VEX/EVEX、BMI1/2、AVX、SSE 寄存器）
 DENY = re.compile(
     r'\b(shlx|shrx|sarx|bextr|andn|blsi|blsmsk|blsr|bzhi|tzcnt|lzcnt|'
-    r'popcnt|rorx|mulx|pdep|pext|adcx|adox|'
-    r'v[a-z0-9]+|[a-z]*[ps][sd]*\s+[^#]*%[xy]mm[0-9])\b', re.I)
+    r'popcnt|rorx|mulx|pdep|pext|adcx|adox|v[a-z0-9]+)\b', re.I)
+DENY_SSE = re.compile(r'\b[a-z]*[ps][sd]*\s+[^#]*%[xy]mm[0-9]\b', re.I)
 
 
-def check(path):
+def check(path, allow_sse=False):
     out = subprocess.run(['objdump', '-d', path], capture_output=True,
                          text=True, check=True).stdout
     bad = []
@@ -24,8 +24,11 @@ def check(path):
         m = re.match(r'^\s*[0-9a-f]+:\s+(?:[0-9a-f]{2}\s+)+\s*(.*)$', line)
         if not m:
             continue
-        insn = m.group(1).split('#', 1)[0]   # 去掉 <symbol> 注释，避免误判
-        if DENY.search(insn) or re.search(r'%[xy]mm[0-9]', insn):
+        insn = m.group(1).split('#', 1)[0]
+        insn = re.sub(r'<[^>]*>', '', insn)   # 去掉 <sym+0x..> 调用目标，避免误判
+        if DENY.search(insn) or (not allow_sse and
+                                 (DENY_SSE.search(insn) or
+                                  re.search(r'%[xy]mm[0-9]', insn))):
             bad.append(line.strip())
     # 额外扫描裸字节：C4/C5 开头的 VEX 前缀（基线代码不应出现）
     for line in out.splitlines():
@@ -42,9 +45,11 @@ def check(path):
 
 
 def main(paths):
+    allow_sse = '--allow-sse' in paths
+    paths = [p for p in paths if p != '--allow-sse']
     total = 0
     for p in paths:
-        bad = check(p)
+        bad = check(p, allow_sse)
         assert not bad, ('%s 含非基线 x86-64 指令:\n  %s'
                          % (p, '\n  '.join(bad[:12])))
         n = len(subprocess.run(['objdump', '-d', p], capture_output=True,
