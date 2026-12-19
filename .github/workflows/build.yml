@@ -150,6 +150,7 @@ jobs:
             echo "::notice::QEMU rc=$QRC serial=$(wc -c < build/serial.log)B debugcon=$(wc -c < build/debugcon.log)B stderr=$(wc -c < build/qemu.err)B"
             while IFS= read -r line; do echo "::notice::qemu.err: $line"; done < <(head -6 build/qemu.err)
             while IFS= read -r line; do echo "::notice::debugcon: $line"; done < <(head -6 build/debugcon.log)
+            while IFS= read -r line; do echo "::notice::serial: $line"; done < <(head -40 build/serial.log)
             if (( QRC != 124 )); then
               echo "::warning::QEMU exited with rc=$QRC before timeout (no-reboot or firmware exit)"
             fi
