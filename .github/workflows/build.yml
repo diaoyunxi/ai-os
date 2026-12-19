@@ -64,6 +64,7 @@ jobs:
       - name: Build model volume (real GGUF on a second FAT32 disk)
         run: |
           tools/ci-cross-check.sh >/dev/null
+          python3 tools/test_isa_baseline.py --allow-sse build/user/*.elf
           python3 tools/mkimage.py build/model.img --size 64 \
             --file /TINY.GGUF build/tiny.gguf \
             --file /GGUF_INF.ELF build/user/gguf_infer.elf
