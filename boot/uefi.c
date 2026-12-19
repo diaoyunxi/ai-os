@@ -465,6 +465,7 @@ static void collect_boot_media(EFI_HANDLE image, struct ai_boot_info *bi)
     } else {
         bi->boot_block_shift = 9;
     }
+    dbg_mark('8');
 
     if (bi->boot_cdrom_dp || (m && m->block_size == 2048) ||
         (bi->boot_readonly && bi->boot_removable))
