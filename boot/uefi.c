@@ -99,26 +99,23 @@ static void die(const CHAR16 *msg, EFI_STATUS status)
     efi_halt();
 }
 
-/* 通过 LoadedImage->DeviceHandle 定位「本引导程序所在的」FAT 卷 */
-static EFI_STATUS read_kernel(EFI_HANDLE image, void **out, UINTN *out_size)
+#define EFI_LOCATE_BY_PROTOCOL 2
+
+/* 在给定句柄上打开 SimpleFileSystem 卷并读入 AIKERNEL.ELF */
+static EFI_STATUS load_from_volume(EFI_HANDLE h, void **out, UINTN *out_size)
 {
-    struct efi_loaded_image_protocol *li = NULL;
     struct efi_simple_file_system_protocol *fs = NULL;
     struct efi_file_protocol *vol = NULL, *file = NULL;
     struct efi_file_info *fi = NULL;
     void *buf = NULL;
-    EFI_STATUS s;
-
-    s = g_bs->handle_protocol(image, &g_efi_loaded_image_protocol_guid, (void **)&li);
-    if (EFI_ERROR(s) || !li) { dbg_mark('1'); return s ? s : EFI_NOT_FOUND; }
-    s = g_bs->handle_protocol(li->device_handle,
-                              &g_efi_simple_file_system_protocol_guid, (void **)&fs);
-    if (EFI_ERROR(s) || !fs) { dbg_mark('2'); return s ? s : EFI_NOT_FOUND; }
+    EFI_STATUS s = g_bs->handle_protocol(
+        h, &g_efi_simple_file_system_protocol_guid, (void **)&fs);
+    if (EFI_ERROR(s) || !fs) return s ? s : EFI_NOT_FOUND;
     s = fs->open_volume(fs, &vol);
-    if (EFI_ERROR(s)) { dbg_mark('3'); return s; }
+    if (EFI_ERROR(s)) return s;
     s = vol->open(vol, &file, (CHAR16 *)L"AIKERNEL.ELF", EFI_FILE_MODE_READ, 0);
-    if (EFI_ERROR(s)) { dbg_mark('4'); vol->close(vol); return s; }
-    dbg_mark('5');                      /* 内核文件已打开 */
+    if (EFI_ERROR(s)) { vol->close(vol); return s; }
+    dbg_mark('K');                      /* 内核文件已打开 */
 
     UINTN info_size = sizeof(struct efi_file_info) + 64;
     s = g_bs->allocate_pool(EfiLoaderData, info_size, (void **)&fi);
@@ -146,6 +143,55 @@ out:
     file->close(file);
     vol->close(vol);
     return s;
+}
+
+/* 定位「本引导程序所在的」FAT 卷：三条路径逐级兜底。
+   用带 FilePath 节点的启动项加载时，LoadedImage->DeviceHandle 常是
+   分区(BlockIo)句柄而非 SimpleFileSystem 卷句柄，故不能只依赖它。 */
+static EFI_STATUS read_kernel(EFI_HANDLE image, void **out, UINTN *out_size)
+{
+    struct efi_loaded_image_protocol *li = NULL;
+    EFI_STATUS s = g_bs->handle_protocol(
+        image, &g_efi_loaded_image_protocol_guid, (void **)&li);
+    if (EFI_ERROR(s) || !li) { dbg_mark('1'); return s ? s : EFI_NOT_FOUND; }
+
+    /* 路径 1：LoadedImage->DeviceHandle（普通 removable media 启动） */
+    s = load_from_volume(li->device_handle, out, out_size);
+    if (!EFI_ERROR(s)) { dbg_mark('H'); return EFI_SUCCESS; }
+    dbg_mark('2');
+
+    /* 路径 2：按 LoadedImage->FilePath 前缀反查卷句柄 */
+    void *dp = li->file_path;
+    EFI_HANDLE vol_handle = NULL;
+    s = g_bs->locate_device_path(&g_efi_simple_file_system_protocol_guid,
+                                 &dp, &vol_handle);
+    if (!EFI_ERROR(s) && vol_handle) {
+        s = load_from_volume(vol_handle, out, out_size);
+        if (!EFI_ERROR(s)) { dbg_mark('I'); return EFI_SUCCESS; }
+    }
+    dbg_mark('3');
+
+    /* 路径 3：枚举所有 SimpleFileSystem 卷，逐个找含内核文件的那个 */
+    UINTN count = 0;
+    EFI_HANDLE *handles = NULL;
+    s = g_bs->locate_handle_buffer(EFI_LOCATE_BY_PROTOCOL,
+                                   &g_efi_simple_file_system_protocol_guid,
+                                   NULL, &count, &handles);
+    if (!EFI_ERROR(s) && handles) {
+        EFI_STATUS last = EFI_NOT_FOUND;
+        for (UINTN i = 0; i < count; ++i) {
+            last = load_from_volume(handles[i], out, out_size);
+            if (!EFI_ERROR(last)) {
+                g_bs->free_pool(handles);
+                dbg_mark('J');
+                return EFI_SUCCESS;
+            }
+        }
+        g_bs->free_pool(handles);
+        return last;
+    }
+    dbg_mark('4');
+    return s ? s : EFI_NOT_FOUND;
 }
 
 /* 解析 ELF64 并装载所有 PT_LOAD 段（恒等映射下 p_paddr 即物理地址） */

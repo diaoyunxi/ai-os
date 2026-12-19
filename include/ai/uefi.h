@@ -74,6 +74,11 @@ typedef EFI_STATUS (EFIAPI *efi_free_pool_fn)(void *);
 typedef EFI_STATUS (EFIAPI *efi_handle_protocol_fn)(EFI_HANDLE, const struct efi_guid *, void **);
 typedef EFI_STATUS (EFIAPI *efi_exit_boot_services_fn)(EFI_HANDLE, UINTN);
 typedef EFI_STATUS (EFIAPI *efi_locate_protocol_fn)(const struct efi_guid *, void *, void **);
+typedef EFI_STATUS (EFIAPI *efi_locate_device_path_fn)(const struct efi_guid *,
+                                                       void **, EFI_HANDLE *);
+typedef EFI_STATUS (EFIAPI *efi_locate_handle_buffer_fn)(uint32_t,
+                                                        const struct efi_guid *,
+                                                        void *, UINTN *, EFI_HANDLE **);
 
 struct efi_boot_services {
     struct efi_table_header hdr;                       /* 0x00 */
@@ -86,9 +91,14 @@ struct efi_boot_services {
     efi_free_pool_fn free_pool;                        /* 0x48 */
     uint64_t pad_50_90[9];                             /* 0x50..0x90 */
     efi_handle_protocol_fn handle_protocol;            /* 0x98 */
-    uint64_t pad_a0_e0[9];                             /* 0xa0..0xe0 */
+    uint64_t reserved_a0;                              /* 0xa0 */
+    uint64_t register_protocol_notify;                 /* 0xa8 */
+    uint64_t locate_handle;                            /* 0xb0 */
+    efi_locate_device_path_fn locate_device_path;      /* 0xb8 */
+    uint64_t pad_c0_e0[5];                             /* 0xc0..0xe0 */
     efi_exit_boot_services_fn exit_boot_services;      /* 0xe8 */
-    uint64_t pad_f0_138[10];                           /* 0xf0..0x138 */
+    uint64_t pad_f0_130[9];                            /* 0xf0..0x130 */
+    efi_locate_handle_buffer_fn locate_handle_buffer;  /* 0x138 */
     efi_locate_protocol_fn locate_protocol;            /* 0x140 */
 };
 
