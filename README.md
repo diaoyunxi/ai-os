@@ -439,3 +439,13 @@ CI 的 QEMU/OVMF 冒烟则停在固件侧：BdsDxe 打印
 `movq %gs:8, %rsp` 得到 0，随后的 push 触发 #PF → #DF → Triple fault。
 `proc_hw_idle_wait_from_syscall()` 在不返回的路径上先自行 `swapgs` 复原；
 `make test-gs` 做源码级回归，`proc_kill` 等内核上下文仍用原停机函数。
+
+### syscall 入口寄存器 ABI
+
+`ai_syscall_entry` 为凑 C 分派器第 5 参数把 `r10` 搬到 `r8`，但 syscall
+ABI 只破坏 `rax/rcx/r11`，其余寄存器必须原样交还用户态。编译器会把值
+（如 `FILE*`）保存在 r8 跨 syscall，覆盖后 `fseek` 把内核地址
+`0x292978` 当文件结构写 `eof`，触发 #PF，开机推理探针被杀。入口现在
+压栈保存 `r8/r9/r10` 并在 `sysretq` 前逆序恢复；调用号改从栈上读取，
+不再靠 `pop %rdi`。`tools/test_syscall_abi.py` 反汇编内核校验保存/恢复
+顺序，接入 `make test-efi`。

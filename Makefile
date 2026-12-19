@@ -106,6 +106,7 @@ inspect: all
 test-efi: $(BUILD)/BOOTX64.EFI
 	$(PYTHON) tools/test_efi_guids.py include/ai/uefi.h
 	$(PYTHON) tools/test_idt_frame.py $(BUILD)/AIKERNEL.ELF
+	$(PYTHON) tools/test_syscall_abi.py $(BUILD)/AIKERNEL.ELF
 	$(PYTHON) tools/test_isa_baseline.py $(BUILD)/BOOTX64.EFI $(BUILD)/AIKERNEL.ELF
 	$(PYTHON) tools/test_efi_loader.py $(BUILD)/BOOTX64.EFI
 

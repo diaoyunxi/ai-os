@@ -109,7 +109,12 @@ void syscall_init(void)
     wrmsr(MSR_EFER, rdmsr(MSR_EFER) | EFER_SCE);
 }
 
-/* 汇编入口：swapgs 取内核栈，重排寄存器到 SysV 参数位后调用 C 分派器 */
+/* 汇编入口：swapgs 取内核栈，重排寄存器到 SysV 参数位后调用 C 分派器。
+   注意：Linux/SysV 的 syscall ABI 只破坏 rax(返回值)、rcx、r11，其余
+   寄存器必须由内核保持。这里为凑 C 函数第 5 参数把 r10 搬到 r8，
+   若不先保存并在返回前恢复 r8/r9/r10，编译器跨 syscall 保存在这些
+   寄存器里的值（如 FILE*）会被改坏：实机引导中 fseek 因此把内核地址
+   0x292978 当 FILE* 写 eof 字段而 #PF。 */
 __asm__(
     ".code64\n"
     ".text\n"
@@ -121,14 +126,21 @@ __asm__(
     "    movq %gs:8, %rsp\n"
     "    pushq %r11\n"              /* sysret 用的 rflags */
     "    pushq %rcx\n"              /* sysret 用的 rip */
-    "    pushq %rax\n"              /* 调用号暂存 */
+    "    pushq %r10\n"              /* 以下三个为用户态需保持的寄存器 */
+    "    pushq %r9\n"
+    "    pushq %r8\n"
+    "    pushq %rax\n"              /* 调用号暂存（第 6 次 push，保持 16B 对齐） */
     "    movq %rdx, %rcx\n"         /* a3 -> 第 4 参数 */
-    "    movq %r10, %r8\n"         /* a4 -> 第 5 参数（syscall 的 rcx 被破坏） */
+    "    movq %r10, %r8\n"         /* a4 -> 第 5 参数（r10 已入栈但值未变） */
     "    movq %rsi, %rdx\n"         /* a2 -> 第 3 参数 */
     "    movq %rdi, %rsi\n"         /* a1 -> 第 2 参数 */
-    "    popq %rdi\n"               /* num -> 第 1 参数 */
+    "    movq (%rsp), %rdi\n"       /* num -> 第 1 参数（不弹栈） */
     "    cld\n"
     "    call ai_syscall_handler\n"
+    "    addq $8, %rsp\n"           /* 弹掉调用号槽 */
+    "    popq %r8\n"                /* 复原用户态 r8/r9/r10 */
+    "    popq %r9\n"
+    "    popq %r10\n"
     "    popq %rcx\n"
     "    popq %r11\n"
     "    movq %gs:0, %rsp\n"
