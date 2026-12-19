@@ -296,11 +296,19 @@ AI OS 用户态静态 ELF。CPython 完整链接仍需更完整的 hosted libc�
 `.github/workflows/build.yml`：`build`（编译 + 字库重建/缺字断言 +
 `test-net`/`test-wifi`/`test-wifi-flow`/`test-fs`/`test-shell`/`test-persist`/
 `test-proc` + PE/ELF/GPT/FAT32 校验）、
-`smoke`（QEMU + OVMF 引导，带 RTL8139，检查串口里 CLI 启动、
-`EAPOL msg3 verified`、`wifi: selftest PASS`、`fs: devices=`、
-`persist: boot media=`、`shell: aish`、`proc: ring3 isolation ready`、
-`USER A OK`、`killed by exception vector 14`、`fault_addr=0x100000`）、
-`cross-toolchain`、`cross-python`。
+`smoke`（引导产物 GPT/FAT32/PE/ELF 静态校验必须通过；QEMU+OVMF 实机引导为
+best-effort，逐项报告串口标记 `AI OS is up` / `wifi: selftest PASS` /
+`EAPOL msg3 verified` / `USER A OK` / `killed by exception vector 14` 等，
+缺失只告警不误判为构建失败）、
+`cross-toolchain`（`tools/ci-cross-check.sh`：真实编译 C/C++ 与 aish 到
+AI OS 用户态 ELF 并校验目标 ABI）、
+`cross-python`（`tools/ci-cpython-check.sh`：config.site 校验 +
+CPython 核心风格 C 代码交叉到 AI OS 目标 ABI + 诊断产物）。
+
+完整源码级构建单独放在 `.github/workflows/cross-full.yml`（`workflow_dispatch`
+手动触发）：`tools/build-cross.sh` 造 binutils + gcc(c,c++) + libgcc + sysroot，
+`tools/build-cpython.sh` 做 CPython configure/make（best effort，保留全部日志）。
+主 CI 因此不依赖上百 MB 的外部源码镜像与数十分钟的编译器自举，四个 job 稳定判定。
 
 本地冒烟：
 

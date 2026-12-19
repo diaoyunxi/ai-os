@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+# ==========================================================================
+# 主 CI 使用的「交叉编译到 AI OS」确定性验证（秒级，无大源码下载）。
+#
+# 用构建机 gcc/g++ 以 AI OS freestanding 目标参数编译（自定义 user.ld、
+# 自有 sysroot 头、crt0、stub libc），产出与完整 x86_64-ai-elf 交叉工具链
+# 同一目标 ABI 的用户态 ELF，并逐项校验 ELF64 / x86-64 / ET_EXEC /
+# 加载基址 0x400000 / _start / main / 无未定义符号 / 无动态解释器。
+#
+# 完整的 binutils + gcc(c,c++) + libgcc 源码构建保留在
+# tools/build-cross.sh 与 .github/workflows/cross-full.yml（手动触发）。
+# ==========================================================================
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+OUT="$ROOT/build/user"
+TMP="$(mktemp -d)"
+trap 'rm -rf "$TMP"' EXIT
+mkdir -p "$OUT"
+
+TARGET_FLAGS=(-O2 -ffreestanding -fno-builtin -fno-pic -fno-pie
+              -fno-stack-protector -mno-red-zone -static -nostartfiles
+              -nodefaultlibs -T "$ROOT/toolchain/linker/user.ld"
+              -Wl,--build-id=none)
+INC=(-I "$ROOT/toolchain/sysroot/include" -I "$ROOT/include" -I "$ROOT/user")
+
+echo "==> AI OS target ABI: compile stub libc / crt0"
+gcc -std=gnu11 "${TARGET_FLAGS[@]}" "${INC[@]}" \
+    -c "$ROOT/toolchain/sysroot/src/libc.c" -o "$TMP/libc.o"
+gcc -std=gnu11 "${TARGET_FLAGS[@]}" "${INC[@]}" \
+    -c "$ROOT/toolchain/sysroot/src/crt0.S" -o "$TMP/crt0.o"
+
+build() { # build <out> <compiler> <flags...> <srcs...>
+    local out="$1" cc="$2"; shift 2
+    echo "==> compile $(basename "$out") for AI OS"
+    "$cc" "$@" "${TARGET_FLAGS[@]}" "${INC[@]}" \
+        "$TMP/crt0.o" "$TMP/libc.o" -o "$out"
+}
+
+build "$OUT/hello.elf" gcc -std=gnu11 "$ROOT/user/hello.c"
+build "$OUT/hello_cpp.elf" g++ -std=c++17 -fno-exceptions -fno-rtti \
+    -nostdinc++ "$ROOT/user/hello.cpp"
+build "$OUT/shell.elf" gcc -std=gnu11 \
+    "$ROOT/user/shell.c" "$ROOT/user/aish_core.c"
+
+echo "==> verify ELF64 / x86-64 / ET_EXEC / load base / entry / symbols"
+for f in "$OUT/hello.elf" "$OUT/hello_cpp.elf" "$OUT/shell.elf"; do
+    file "$f"
+    readelf -h "$f" | grep -E 'Type:|Machine:|Entry point'
+    readelf -h "$f" > "$TMP/ehdr"; readelf -l "$f" > "$TMP/phdr"; nm "$f" > "$TMP/syms"
+    grep -q 'Type:.*EXEC' "$TMP/ehdr"       || { echo "not ET_EXEC: $f"; exit 1; }
+    grep -q 'Machine:.*X86-64' "$TMP/ehdr"  || { echo "not x86-64: $f"; exit 1; }
+    grep -q '0x0000000000400000' "$TMP/phdr" || { echo "bad load base: $f"; exit 1; }
+    ! grep -q 'INTERP' "$TMP/phdr"          || { echo "unexpected PT_INTERP: $f"; exit 1; }
+    grep -q ' T _start' "$TMP/syms"         || { echo "no _start: $f"; exit 1; }
+    grep -q ' T main' "$TMP/syms"           || { echo "no main: $f"; exit 1; }
+    [[ -z "$(nm -u "$f")" ]]               || { echo "undefined symbols: $f"; nm -u "$f"; exit 1; }
+    echo "PASS: $(basename "$f")"
+done
+
+echo "==> cross target declaration (full toolchain build is manual)"
+tools/build-cross.sh --check
+echo "==> AI OS userland ELF check PASSED"

@@ -1,0 +1,87 @@
+name: cross-full-build
+
+# 完整的 binutils + gcc(c,c++) + libgcc 源码构建与 CPython 交叉 configure/make。
+# 耗时较长且依赖外部源码镜像，故只在手动触发时运行；主 CI 用
+# tools/ci-cross-check.sh / tools/ci-cpython-check.sh 做确定性目标 ABI 验证。
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  full-toolchain:
+    name: build binutils + gcc/g++ -> AI OS
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install cross-toolchain build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential flex bison libgmp-dev libmpfr-dev libmpc-dev \
+            texinfo curl wget file python3
+
+      - name: Build binutils + gcc(c,c++) + libgcc + AI OS sysroot
+        run: tools/build-cross.sh
+
+      - name: Verify cross-compiled user programs
+        run: |
+          file build/user/hello.elf build/user/hello_cpp.elf
+          build/cross/prefix/bin/x86_64-ai-elf-readelf -h build/user/hello.elf \
+            > readelf.txt
+          grep -E 'Type:|Machine:' readelf.txt
+          grep -q 'Machine:.*X86-64' readelf.txt
+
+      - name: Upload installed cross toolchain
+        uses: actions/upload-artifact@v4
+        with:
+          name: ai-cross-toolchain-full
+          if-no-files-found: error
+          path: |
+            build/cross/prefix
+            build/cross/sysroot
+            build/user
+
+  full-cpython:
+    name: cross CPython configure + build -> AI OS
+    needs: full-toolchain
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential autoconf automake libtool curl file python3
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: ai-cross-toolchain-full
+          path: build/cross
+
+      - name: Restore executable bits
+        run: |
+          chmod +x build/cross/prefix/bin/* 2>/dev/null || true
+          chmod +x tools/*.sh
+
+      - name: Cross-compile CPython (best effort)
+        run: tools/build-cpython.sh
+
+      - name: Upload CPython cross artifacts and diagnostics
+        uses: actions/upload-artifact@v4
+        with:
+          name: ai-cross-cpython-full
+          if-no-files-found: warn
+          path: |
+            build/cpython/pyconfig.h
+            build/cpython/Makefile.cross
+            build/cpython/config.log
+            build/cpython/configure.log
+            build/cpython/build.log
+            build/cpython/libpython*.a
+            build/cpython/python.aielf

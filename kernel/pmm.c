@@ -6,6 +6,7 @@
 #define MAX_PAGES (1u << 20)        /* 覆盖 4 GiB / 4 KiB */
 static uint8_t bitmap[MAX_PAGES / 8];
 static uint64_t total_pages, free_pages, first_hint;
+static int initialized;          /* proc_init 的 vm_init 之后 net_init 会再次调用 pmm_init */
 
 static inline int bit_get(uint64_t p) { return (bitmap[p >> 3] >> (p & 7)) & 1; }
 static inline void bit_set(uint64_t p) { bitmap[p >> 3] |= (uint8_t)(1u << (p & 7)); }
@@ -13,6 +14,8 @@ static inline void bit_clr(uint64_t p) { bitmap[p >> 3] &= (uint8_t)~(1u << (p &
 
 void pmm_init(const struct ai_boot_info *bi)
 {
+    if (initialized) return;     /* 页表已分配，重跑会清掉位图导致物理页被重复分配 */
+    initialized = 1;
     const struct ai_mem_desc *d = (const struct ai_mem_desc *)(uintptr_t)bi->mmap;
     uint64_t count = bi->mmap_size / bi->mmap_desc_size;
     total_pages = free_pages = first_hint = 0;
