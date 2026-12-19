@@ -212,8 +212,8 @@ jobs:
             echo "::notice::qemu.err: $(tr '\n' '|' < build/qemu.err)"
             echo "::notice::exceptions: $(grep -E 'check_exception|#GP|#PF|#UD|Triple' build/qemu_int.log | tail -12 | tr '\n' '|')"
             echo "::notice::intsize: $(wc -c < build/qemu_int.log)B intr=$(grep -c 'check_exception\|v=' build/qemu_int.log)"
-            echo "::notice::debugcon: $(tr '\n' '|' < build/debugcon.log)"
-            echo "::notice::serial: $(head -c 1800 build/serial.log | tr '\n' '|')"
+            echo "::notice::debugcon-full: $(cat -v build/debugcon.log | tr '\n' '|')"
+            echo "::notice::serial-full: $(head -c 5000 build/serial.log | tr '\n' '|')"
             echo "::notice::warmup: $(grep -iE 'BdsDxe|Unsupported|Not Found|AI OS' build/warmup.log | tail -8 | tr '\n' '|')"
             if (( QRC != 124 )); then
               echo "::warning::QEMU exited with rc=$QRC before timeout (no-reboot or firmware exit)"
