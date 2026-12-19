@@ -162,7 +162,13 @@ static void autorun_gguf_probe(void)
     }
     console_puts("autorun: elf bytes="); console_put_u64(got); console_puts("\n");
     console_puts("autorun: spawning GGUF inference ring3 probe\n");
+    /* spawn 186 KiB ELF 要分配约 50 个物理页，窗口内 PIT 会多次抢占内核
+       idle 并切到已 READY 的进程，g_idle_frame 被反复改写，autorun 迟迟
+       无法返回（表现为开机探针一行提示都没有、但内核无任何异常）。
+       这一段关中断使其原子完成，随后 sti 让调度器正常运行探针。 */
+    __asm__ volatile("cli" ::: "memory");
     int pid = proc_spawn_elf("gguf_infer", elf, got);
+    __asm__ volatile("sti" ::: "memory");
     if (pid < 0) console_puts("autorun: spawn failed\n");
 }
 
