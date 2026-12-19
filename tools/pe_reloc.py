@@ -99,17 +99,20 @@ def patch(pe_path, elf_path):
     # EFI_UNSUPPORTED，镜像根本不会被装载。这里把该节抬到
     # SizeOfHeaders 之后的第一个 section_align 边界（= ELF 里的 0x1000），
     # 并让入口 RVA 与 ELF e_entry 一致，恢复 ELF 原本的 VMA 布局。
-    corrected = False
+    delta = 0
     for i in range(nsec):
         s = sec_table + i * 40
         sva = struct.unpack_from('<I', img, s + 12)[0]
         vsize = struct.unpack_from('<I', img, s + 8)[0]
         if vsize and sva < size_of_headers:
             target = (size_of_headers + section_align - 1) // section_align * section_align
+            delta = target - sva
             struct.pack_into('<I', img, s + 12, target)
-            corrected = True
-    if corrected:
-        struct.pack_into('<I', img, opt + 16, elf_entry(elf))
+    if delta:
+        # 入口原先是相对该节起点的 RVA，同步平移；不用 ELF e_entry，
+        # 因为 objcopy 可能已对入口做过自己的偏移换算。
+        entry = struct.unpack_from('<I', img, opt + 16)[0]
+        struct.pack_into('<I', img, opt + 16, entry + delta)
 
     va = (size_of_image + section_align - 1) // section_align * section_align
     raw_size = (len(reloc) + file_align - 1) // file_align * file_align
