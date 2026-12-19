@@ -144,10 +144,17 @@ static void autorun_gguf_probe(void)
 {
     static uint8_t elf[262144];
     uint32_t size = 0; int isdir = 0, got = 0;
-    if (fs_stat("1:/GGUF_INF.ELF", &size, &isdir) || isdir || !size ||
-        size > sizeof(elf)) return;
-    if (fs_stat("1:/TINY.GGUF", &size, &isdir) || isdir || !size) return;
-    if (fs_read_file("1:/GGUF_INF.ELF", elf, sizeof(elf), (uint32_t *)&got) || !got) return;
+    if (fs_stat("1:/GGUF_INF.ELF", &size, &isdir) || isdir || !size) {
+        console_puts("autorun: stat GGUF_INF.ELF failed\n"); return;
+    }
+    if (size > sizeof(elf)) { console_puts("autorun: elf too large\n"); return; }
+    if (fs_stat("1:/TINY.GGUF", &size, &isdir) || isdir || !size) {
+        console_puts("autorun: stat TINY.GGUF failed\n"); return;
+    }
+    if (fs_read_file("1:/GGUF_INF.ELF", elf, sizeof(elf), (uint32_t *)&got) || !got) {
+        console_puts("autorun: read GGUF_INF.ELF failed\n"); return;
+    }
+    console_puts("autorun: elf bytes="); fb_num(got); console_puts("\n");
     console_puts("autorun: spawning GGUF inference ring3 probe\n");
     int pid = proc_spawn_elf("gguf_infer", elf, got);
     if (pid < 0) console_puts("autorun: spawn failed\n");
