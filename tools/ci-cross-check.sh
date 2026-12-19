@@ -23,6 +23,8 @@ TARGET_FLAGS=(-O2 -ffreestanding -fno-builtin -fno-pic -fno-pie
               -nodefaultlibs -T "$ROOT/toolchain/linker/user.ld"
               -Wl,--build-id=none)
 INC=(-I "$ROOT/toolchain/sysroot/include" -I "$ROOT/include" -I "$ROOT/user")
+CXXFLAGS=(-std=c++17 -fno-exceptions -fno-rtti -nostdinc++
+          -I "$ROOT/toolchain/sysroot/include/cxx")
 
 echo "==> AI OS target ABI: compile stub libc / crt0"
 gcc -std=gnu11 "${TARGET_FLAGS[@]}" "${INC[@]}" \
@@ -38,13 +40,19 @@ build() { # build <out> <compiler> <flags...> <srcs...>
 }
 
 build "$OUT/hello.elf" gcc -std=gnu11 "$ROOT/user/hello.c"
-build "$OUT/hello_cpp.elf" g++ -std=c++17 -fno-exceptions -fno-rtti \
-    -nostdinc++ "$ROOT/user/hello.cpp"
+build "$OUT/hello_cpp.elf" g++ "${CXXFLAGS[@]}" "$ROOT/user/hello.cpp"
+echo "==> compile mini_std.elf (C++17 mini-std, no libstdc++)"
+g++ "${CXXFLAGS[@]}" "${TARGET_FLAGS[@]}" "${INC[@]}" \
+    "$ROOT/user/mini_std.cpp" "$ROOT/toolchain/sysroot/src/cxxabi.cpp" \
+    "$TMP/crt0.o" "$TMP/libc.o" -o "$OUT/mini_std.elf"
 build "$OUT/shell.elf" gcc -std=gnu11 \
     "$ROOT/user/shell.c" "$ROOT/user/aish_core.c"
+build "$OUT/gguf_infer.elf" gcc -std=gnu11 \
+    "$ROOT/user/gguf_infer.c" "$ROOT/user/infer_core.c"
 
 echo "==> verify ELF64 / x86-64 / ET_EXEC / load base / entry / symbols"
-for f in "$OUT/hello.elf" "$OUT/hello_cpp.elf" "$OUT/shell.elf"; do
+for f in "$OUT/hello.elf" "$OUT/hello_cpp.elf" "$OUT/mini_std.elf" \
+         "$OUT/shell.elf" "$OUT/gguf_infer.elf"; do
     file "$f"
     readelf -h "$f" | grep -E 'Type:|Machine:|Entry point'
     readelf -h "$f" > "$TMP/ehdr"; readelf -l "$f" > "$TMP/phdr"; nm "$f" > "$TMP/syms"

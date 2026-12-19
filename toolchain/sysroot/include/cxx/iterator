@@ -1,0 +1,7 @@
+#pragma once
+#include <stddef.h>
+namespace std {
+template <class T> struct iterator_traits { using value_type = T; using difference_type = long; };
+template <class I> auto begin(I &c) -> decltype(c.begin()) { return c.begin(); }
+template <class I> auto end(I &c) -> decltype(c.end()) { return c.end(); }
+}

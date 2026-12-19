@@ -1,0 +1,10 @@
+#pragma once
+#include <stdint.h>
+#include <float.h>
+namespace std {
+template <class T> struct numeric_limits;
+template <> struct numeric_limits<int> { static constexpr int max(){return 2147483647;} static constexpr int min() {return -2147483647-1;} };
+template <> struct numeric_limits<unsigned> { static constexpr unsigned max(){return 4294967295u;} };
+template <> struct numeric_limits<float> { static constexpr float max(){return FLT_MAX;} static constexpr float min(){return FLT_MIN;} static constexpr float lowest(){return -FLT_MAX;} static constexpr float infinity(){return __builtin_huge_valf();} };
+template <> struct numeric_limits<double> { static constexpr double max(){return DBL_MAX;} static constexpr double min(){return DBL_MIN;} static constexpr double lowest(){return -DBL_MAX;} static constexpr double infinity(){return __builtin_huge_val();} };
+}

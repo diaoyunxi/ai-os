@@ -1,0 +1,67 @@
+// AI OS mini-std: <vector> —— 纯头实现，不依赖 libstdc++
+#pragma once
+#include <stddef.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#include <initializer_list>
+#include <utility>
+#include <limits>
+#include <new>
+
+namespace std {
+template <class T> class vector {
+    T *d_ = nullptr; size_t n_ = 0, cap_ = 0;
+    void grow(size_t need) {
+        if (need <= cap_) return;
+        size_t c = cap_ ? cap_ * 2 : 8;
+        if (c < need) c = need;
+        T *p = (T *)::operator new(c * sizeof(T));
+        for (size_t i = 0; i < n_; ++i) new (p + i) T(static_cast<T &&>(d_[i]));
+        for (size_t i = 0; i < n_; ++i) d_[i].~T();
+        if (d_) ::operator delete(d_);
+        d_ = p; cap_ = c;
+    }
+public:
+    using value_type = T;
+    using iterator = T *;
+    using const_iterator = const T *;
+    vector() = default;
+    vector(size_t n) { resize(n); }
+    vector(size_t n, const T &v) { resize(n, v); }
+    vector(initializer_list<T> il) { for (auto &x : il) push_back(x); }
+    vector(const vector &o) { grow(o.n_); for (size_t i = 0; i < o.n_; ++i) new (d_ + i) T(o.d_[i]); n_ = o.n_; }
+    vector(vector &&o) noexcept : d_(o.d_), n_(o.n_), cap_(o.cap_) { o.d_ = nullptr; o.n_ = o.cap_ = 0; }
+    vector &operator=(const vector &o) { if (this != &o) { clear(); grow(o.n_); for (size_t i=0;i<o.n_;++i) new(d_+i) T(o.d_[i]); n_=o.n_; } return *this; }
+    vector &operator=(vector &&o) noexcept { clear(); if(d_) ::operator delete(d_); d_=o.d_; n_=o.n_; cap_=o.cap_; o.d_=nullptr; o.n_=o.cap_=0; return *this; }
+    ~vector() { clear(); if (d_) ::operator delete(d_); }
+    size_t size() const { return n_; }
+    size_t capacity() const { return cap_; }
+    bool empty() const { return !n_; }
+    T *data() { return d_; }
+    const T *data() const { return d_; }
+    T *begin() { return d_; }
+    const T *begin() const { return d_; }
+    T *end() { return d_ + n_; }
+    const T *end() const { return d_ + n_; }
+    T &front() { return d_[0]; }
+    const T &front() const { return d_[0]; }
+    T &back() { return d_[n_-1]; }
+    const T &back() const { return d_[n_-1]; }
+    T &operator[](size_t i) { return d_[i]; }
+    const T &operator[](size_t i) const { return d_[i]; }
+    T &at(size_t i) { return d_[i]; }
+    const T &at(size_t i) const { return d_[i]; }
+    void reserve(size_t n) { grow(n); }
+    void resize(size_t n) { grow(n); while (n_ < n) new (d_ + n_++) T(); while (n_ > n) d_[--n_].~T(); }
+    void resize(size_t n, const T &v) { grow(n); while (n_ < n) new (d_ + n_++) T(v); while (n_ > n) d_[--n_].~T(); }
+    void push_back(const T &v) { grow(n_+1); new (d_ + n_) T(v); ++n_; }
+    void push_back(T &&v) { grow(n_+1); new (d_ + n_) T(static_cast<T&&>(v)); ++n_; }
+    template <class... A> T &emplace_back(A&&... a) { grow(n_+1); new (d_ + n_) T(static_cast<A&&>(a)...); return d_[n_++]; }
+    void pop_back() { if (n_) d_[--n_].~T(); }
+    void clear() { while (n_) d_[--n_].~T(); }
+    void assign(size_t n, const T &v) { clear(); resize(n, v); }
+    void shrink_to_fit() {}
+    void swap(vector &o) { auto d=d_;auto n=n_;auto c=cap_; d_=o.d_;n_=o.n_;cap_=o.cap_;o.d_=d;o.n_=n;o.cap_=c; }
+};
+}

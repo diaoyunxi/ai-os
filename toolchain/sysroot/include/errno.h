@@ -1,5 +1,8 @@
 #ifndef _AI_ERRNO_H
 #define _AI_ERRNO_H
+#ifdef __cplusplus
+extern "C" {
+#endif
 extern int errno;
 #define EPERM   1
 #define ENOENT  2
@@ -11,4 +14,7 @@ extern int errno;
 #define EINVAL  22
 #define ENOSYS  38
 #define ERANGE  34
+#ifdef __cplusplus
+}
+#endif
 #endif

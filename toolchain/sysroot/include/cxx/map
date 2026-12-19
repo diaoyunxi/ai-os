@@ -1,0 +1,20 @@
+#pragma once
+#include <vector>
+#include <utility>
+namespace std {
+template <class K, class V, class C = void*> class map {
+    vector<pair<K,V>> d_;
+public:
+    size_t size() const { return d_.size(); }
+    bool empty() const { return d_.empty(); }
+    void clear(){ d_.clear(); }
+    V &operator[](const K &k){ for(auto &x:d_)if(x.first==k)return x.second;
+        d_.push_back(pair<K,V>(k,V())); return d_.back().second; }
+    auto find(const K &k) -> pair<K,V>* { for(auto &x:d_)if(x.first==k)return &x; return nullptr; }
+    auto find(const K &k) const -> const pair<K,V>* { for(auto &x:d_)if(x.first==k)return &x; return nullptr; }
+    template<class... A> auto emplace(const K &k, A&&... a) { V v(static_cast<A&&>(a)...);
+        d_.push_back(pair<K,V>(k,v)); struct R { pair<K,V>* p; bool ok; } r{&d_.back(),true}; return r; }
+    auto begin(){return d_.begin();} auto end(){return d_.end();}
+    auto begin()const{return d_.begin();} auto end()const{return d_.end();}
+};
+}

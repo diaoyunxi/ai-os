@@ -1,0 +1,20 @@
+#pragma once
+#include <stddef.h>
+namespace std {
+template <class T, size_t N> struct array {
+    T d_[N];
+    size_t size() const { return N; }
+    bool empty() const { return !N; }
+    T *data() { return d_; }
+    const T *data() const { return d_; }
+    T *begin() { return d_; }
+    const T *begin() const { return d_; }
+    T *end() { return d_+N; }
+    const T *end() const { return d_+N; }
+    T &operator[](size_t i) { return d_[i]; }
+    const T &operator[](size_t i) const { return d_[i]; }
+    T &front() { return d_[0]; }
+    T &back() { return d_[N-1]; }
+    void fill(const T &v) { for (size_t i=0;i<N;++i) d_[i]=v; }
+};
+}

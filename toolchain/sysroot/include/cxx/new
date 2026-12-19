@@ -1,0 +1,12 @@
+#pragma once
+#include <stddef.h>
+#include <stdlib.h>
+inline void *operator new(size_t n) { return malloc(n); }
+inline void *operator new[](size_t n) { return malloc(n); }
+inline void *operator new(size_t, void *p) noexcept { return p; }
+inline void *operator new[](size_t, void *p) noexcept { return p; }
+inline void operator delete(void *p) noexcept { free(p); }
+inline void operator delete[](void *p) noexcept { free(p); }
+inline void operator delete(void *p, size_t) noexcept { free(p); }
+inline void operator delete[](void *p, size_t) noexcept { free(p); }
+inline void operator delete(void *p, void *) noexcept {}

@@ -1,0 +1,20 @@
+#pragma once
+#include <stdint.h>
+#include <time.h>
+namespace std { namespace chrono {
+template <class R, class P> struct duration { R rep_;
+    using rep = R; duration():rep_(0){} explicit duration(R v):rep_(v){}
+    R count() const { return rep_; } };
+typedef duration<int64_t, void*> nanoseconds;
+typedef duration<int64_t, void*> microseconds;
+typedef duration<int64_t, void*> milliseconds;
+typedef duration<int64_t, void*> seconds;
+template <class C> struct time_point { duration<int64_t,void*> d_;
+    duration<int64_t,void*> time_since_epoch() const { return d_; } };
+struct steady_clock { using time_point = chrono::time_point<steady_clock>;
+    static time_point now(){ struct timespec ts; clock_gettime(CLOCK_MONOTONIC,&ts);
+        time_point p; p.d_.rep_ = (int64_t)ts.tv_sec*1000000000LL + ts.tv_nsec; return p; } };
+struct system_clock { using time_point = chrono::time_point<system_clock>;
+    static time_point now(){ return {}; } };
+struct high_resolution_clock : steady_clock {};
+} }

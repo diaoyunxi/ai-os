@@ -1,0 +1,23 @@
+#pragma once
+#include <stddef.h>
+#include <utility>
+namespace std {
+template <class T> struct less { bool operator()(const T&a,const T&b)const{return a<b;} };
+template <class T> struct greater { bool operator()(const T&a,const T&b)const{return b<a;} };
+template <class T> struct hash;
+template <> struct hash<int> { size_t operator()(int v)const{return (size_t)(unsigned)v;} };
+template <> struct hash<unsigned> { size_t operator()(unsigned v)const{return (size_t)v;} };
+template <> struct hash<long long> { size_t operator()(long long v)const{return (size_t)v*1099511628211ull;} };
+template <> struct hash<unsigned long long> { size_t operator()(unsigned long long v)const{return (size_t)v*1099511628211ull;} };
+template <class R, class... A> class function;
+template <class R, class... A> class function<R(A...)> {
+    void *obj_ = nullptr; R (*call_)(void*,A...) = nullptr; void (*del_)(void*) = nullptr;
+public:
+    function() = default;
+    template <class F> function(F f) { struct Box { F f; static R go(void*p,A...a){return ((Box*)p)->f(static_cast<A&&>(a)...);} };
+        obj_ = new Box{f}; call_=&Box::go; del_=[](void*p){delete (Box*)p;}; }
+    ~function(){ if(del_)del_(obj_); }
+    explicit operator bool() const { return call_ != nullptr; }
+    R operator()(A... a) const { return call_(obj_,static_cast<A&&>(a)...); }
+};
+}

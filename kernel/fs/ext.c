@@ -487,6 +487,33 @@ static int e_read(struct volume *v, const char *path, void *buf,
     return 0;
 }
 
+
+/* 从 inode 数据 off 起读 len 字节，复用 extent/间接块映射 */
+static int e_pread(struct volume *v, const char *path, uint64_t off,
+                   void *buf, uint32_t len, uint32_t *got)
+{
+    struct ext_priv *e = v->priv;
+    uint8_t in[1024]; uint32_t inum;
+    if (e_lookup(v, path, &inum, in, (uint32_t *)0)) return -1;
+    if ((rd16(in) & 0xf000) == EXT4_S_IFDIR) return -1;
+    uint64_t size = e_inode_size(in);
+    if (off >= size) { if (got) *got = 0; return 0; }
+    uint64_t want = size - off < len ? size - off : len;
+    uint64_t pos = off, n = 0;
+    uint8_t *out = buf;
+    while (n < want) {
+        uint64_t lb = pos / e->block;
+        uint32_t pb = e_map_block(v, inum, in, lb, 0);
+        if (!pb || e_read_block(v, pb, blk)) break;
+        uint32_t skip = (uint32_t)(pos % e->block);
+        uint32_t take = e->block - skip < want - n ? e->block - skip : (uint32_t)(want - n);
+        fs_memcpy(out + n, blk + skip, take);
+        n += take; pos += take;
+    }
+    if (got) *got = (uint32_t)n;
+    return 0;
+}
+
 static int e_write(struct volume *v, const char *path, const void *buf,
                    uint32_t len, int create)
 {
@@ -643,6 +670,6 @@ static int ext_write_dispatch(struct volume *v, const char *path,
     return create ? e_create(v, path, buf, len) : -1;
 }
 static const struct fs_ops ext_ops = {
-    .list = e_list, .read = e_read, .write = ext_write_dispatch,
+    .list = e_list, .read = e_read, .pread = e_pread, .write = ext_write_dispatch,
     .del = e_del, .stat = e_stat,
 };

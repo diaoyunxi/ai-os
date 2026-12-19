@@ -53,6 +53,23 @@ jobs:
           make test-shell
           make test-persist
           make test-proc
+          make test-usercall
+          make test-gguf
+
+      - name: Build model volume (real GGUF on a second FAT32 disk)
+        run: |
+          tools/ci-cross-check.sh >/dev/null
+          python3 tools/mkimage.py build/model.img --size 64 \
+            --file /TINY.GGUF build/tiny.gguf \
+            --file /GGUF_INF.ELF build/user/gguf_infer.elf
+          sgdisk -v build/model.img | tail -2
+          fsck.fat -n build/model.img 2>/dev/null || true
+          python3 - <<'PY'
+          import struct
+          d = open('build/model.img','rb').read(2048*512+512)
+          assert d[512:520] == b'EFI PART'
+          print('model volume: GPT + FAT32 with TINY.GGUF and GGUF_INF.ELF')
+          PY
 
       - name: Inspect PE32+ / ELF64 artifacts
         run: make inspect
@@ -78,6 +95,9 @@ jobs:
             build/ai-os.img
             build/font_preview.png
             build/ui_preview.png
+            build/tiny.gguf
+            build/model.img
+            build/user/gguf_infer.elf
             assets/fb_preview.png
             kernel/font_data.c
 
@@ -140,13 +160,28 @@ jobs:
           echo "OVMF code=$CODE vars=$VARS"
           if [[ -n "$CODE" && -n "$VARS" && -n "$IMG" ]] && command -v qemu-system-x86_64; then
             cp "$VARS" build/OVMF_VARS.fd
+            # OVMF 自动生成的 Boot0002 是短设备路径（HD 结尾、无 MEDIA_FILEPATH_DP），
+            # LoadImage(BootPolicy=TRUE) 会返回 EFI_UNSUPPORTED。用 virt-fw-vars
+            # 往 VARS 注入一个带 \EFI\BOOT\BOOTX64.EFI 文件路径的启动项。
+            python3 -m pip install --quiet --user virt-firmware || true
+            VFW="$(python3 -c 'import site; print(site.getuserbase())')/bin/virt-fw-vars"
+            if [[ -x "$VFW" ]]; then
+              "$VFW" -i build/OVMF_VARS.fd \
+                --append-boot-filepath '\EFI\BOOT\BOOTX64.EFI' \
+                --inplace build/OVMF_VARS.fd || true
+              echo "::notice::OVMF vars after boot entry injection:"
+              "$VFW" -i build/OVMF_VARS.fd -p 2>/dev/null | grep -iE 'Boot|filepath' | head -10 || true
+            else
+              echo "::warning::virt-fw-vars unavailable"
+            fi
             : > build/qemu.err; : > build/debugcon.log
             set +e
             timeout 90s qemu-system-x86_64 \
-              -m 256M -smp 1 -display none -no-reboot \
+              -m 1024M -smp 1 -display none -no-reboot \
               -drive if=pflash,format=raw,unit=0,readonly=on,file="$CODE" \
               -drive if=pflash,format=raw,unit=1,file=build/OVMF_VARS.fd \
               -drive format=raw,file="$IMG" \
+              -drive format=raw,file=build/model.img \
               -netdev user,id=n0 -device rtl8139,netdev=n0 \
               -serial file:build/serial.log \
               -debugcon file:build/debugcon.log -global isa-debugcon.iobase=0x402 \

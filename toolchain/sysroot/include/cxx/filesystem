@@ -1,0 +1,9 @@
+#pragma once
+#include <string>
+namespace std { namespace filesystem {
+class path { string s_; public: path()=default; path(const char*p):s_(p){} path(const string&p):s_(p){}
+    const char *c_str() const { return s_.c_str(); } string string() const { return s_; }
+    bool empty() const { return s_.empty(); } };
+inline bool exists(const path &p){ struct stat st; return stat(p.c_str(),&st)==0; }
+inline uint64_t file_size(const path &p){ struct stat st; return stat(p.c_str(),&st)?0:(uint64_t)st.st_size; }
+} }

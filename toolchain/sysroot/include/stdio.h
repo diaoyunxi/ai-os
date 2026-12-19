@@ -1,9 +1,12 @@
 #ifndef _AI_STDIO_H
 #define _AI_STDIO_H
+#ifdef __cplusplus
+extern "C" {
+#endif
 #include <stddef.h>
 #include <stdarg.h>
 
-typedef struct { int fd; } FILE;
+typedef struct { int fd; int eof; int err; } FILE;
 extern FILE *stdout;
 extern FILE *stderr;
 extern FILE *stdin;
@@ -28,6 +31,9 @@ int      getchar(void);
 size_t   fwrite(const void *p, size_t sz, size_t n, FILE *f);
 size_t   fread(void *p, size_t sz, size_t n, FILE *f);
 int      fflush(FILE *f);
+int      feof(FILE *f);
+int      ferror(FILE *f);
+void     clearerr(FILE *f);
 FILE    *fopen(const char *path, const char *mode);
 int      fclose(FILE *f);
 int      fseek(FILE *f, long off, int whence);
@@ -36,4 +42,7 @@ int      remove(const char *path);
 int      rename(const char *a, const char *b);
 void     perror(const char *s);
 void     setbuf(FILE *f, char *buf);
+#ifdef __cplusplus
+}
+#endif
 #endif

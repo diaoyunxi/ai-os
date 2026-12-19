@@ -1,0 +1,9 @@
+#pragma once
+#include <stdio.h>
+#include <string>
+namespace std {
+struct ostream_stub { template <class T> ostream_stub &operator<<(const T &v){ return *this; } };
+extern ostream_stub cout;
+extern ostream_stub cerr;
+static constexpr const char *endl = "\n";
+}

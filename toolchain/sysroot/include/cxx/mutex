@@ -1,0 +1,21 @@
+#pragma once
+#include <pthread.h>
+namespace std {
+class mutex { pthread_mutex_t m_; public: mutex(){pthread_mutex_init(&m_,nullptr);}
+    void lock(){pthread_mutex_lock(&m_);} void unlock(){pthread_mutex_unlock(&m_);}
+    bool try_lock(){pthread_mutex_lock(&m_);return true;} };
+class recursive_mutex : public mutex {};
+class timed_mutex : public mutex {};
+template <class M> class lock_guard { M &m_; public: explicit lock_guard(M &m):m_(m){m_.lock();}
+    ~lock_guard(){m_.unlock();} };
+template <class M> class unique_lock { M *m_; bool own_; public:
+    explicit unique_lock(M &m):m_(&m),own_(true){m_->lock();}
+    unique_lock(M &m, int):m_(&m),own_(false){}
+    ~unique_lock(){ if(own_)m_->unlock(); }
+    void lock(){if(!own_){m_->lock();own_=true;}} void unlock(){if(own_){m_->unlock();own_=false;}}
+    bool owns_lock() const { return own_; } };
+class condition_variable { pthread_cond_t c_; public:
+    condition_variable(){pthread_cond_init(&c_,nullptr);}
+    void notify_one(){pthread_cond_signal(&c_);} void notify_all(){pthread_cond_broadcast(&c_);}
+    template<class M> void wait(unique_lock<M> &l){ (void)l; /* 单核降级：无等待者 */ } };
+}

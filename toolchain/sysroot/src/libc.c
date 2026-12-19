@@ -1,8 +1,8 @@
 /* ==========================================================================
- * AI OS sysroot libc（stub 级）
+ * AI OS sysroot libc（hosted 能力补齐版）
  * 由 x86_64-ai-elf-gcc 交叉编译成 libc.a，供交叉编译到本系统的
- * C/C++ 程序与 CPython 链接使用。I/O 全部落到 AI_SYS_WRITE（串口），
- * 堆为静态 1 MiB bump allocator（内核尚未实现 AI_SYS_SBRK）。
+ * C/C++ 程序与 CPython 链接使用。文件/映射/时钟/线程桩全部转发到
+ * AI_SYS_OPEN/READ/MMAP/CLOCK/THREAD，堆由 SBRK syscall 按页供给。
  * ========================================================================== */
 #include <ai/syscall.h>
 #include <stdint.h>
@@ -24,6 +24,9 @@
 #include <setjmp.h>
 #include <wchar.h>
 #include <dirent.h>
+#include <pthread.h>
+#include <sys/mman.h>
+#include <getopt.h>
 
 int errno;
 
@@ -40,44 +43,90 @@ ssize_t write(int fd, const void *buf, size_t n)
 }
 ssize_t read(int fd, void *buf, size_t n)
 {
-    (void)fd; (void)buf; (void)n;
-    errno = EIO;
-    return -1;
+    int64_t r = (int64_t)ai_syscall3(AI_SYS_READ, (uint64_t)fd,
+                                     (uint64_t)(uintptr_t)buf, n);
+    if (r < 0) { errno = EBADF; return -1; }
+    return (ssize_t)r;
 }
 void _exit(int status) { ai_syscall3(AI_SYS_EXIT, (uint64_t)status, 0, 0); for (;;) {} }
 void exit(int status) { _exit(status); }
 void _Exit(int status) { _exit(status); }
 void abort(void) { _exit(134); for (;;) {} }
-void *sbrk(intptr_t inc) { (void)inc; return (void *)0; }
-pid_t getpid(void) { return 1; }
+pid_t getpid(void) { return (pid_t)ai_syscall0(AI_SYS_GETPID); }
 int isatty(int fd) { return fd >= 0 && fd <= 2; }
 unsigned int sleep(unsigned int sec) { (void)sec; return 0; }
 int usleep(unsigned long usec) { (void)usec; return 0; }
-int close(int fd) { (void)fd; return 0; }
+int close(int fd)
+{
+    int r = (int)ai_syscall3(AI_SYS_CLOSE, (uint64_t)fd, 0, 0);
+    if (r) errno = EBADF;
+    return r;
+}
 off_t lseek(int fd, off_t off, int whence)
-{ (void)fd; (void)off; (void)whence; errno = ENOSYS; return -1; }
-int open(const char *path, int flags, ...) { (void)path; (void)flags; errno = ENOENT; return -1; }
-int stat(const char *path, struct stat *st) { (void)path; (void)st; errno = ENOENT; return -1; }
+{
+    int64_t r = (int64_t)ai_syscall3(AI_SYS_LSEEK, (uint64_t)fd,
+                                     (uint64_t)off, (uint64_t)whence);
+    if (r < 0) { errno = EINVAL; return (off_t)-1; }
+    return (off_t)r;
+}
+int open(const char *path, int flags, ...)
+{
+    int fd = (int)(int64_t)ai_syscall3(AI_SYS_OPEN,
+                (uint64_t)(uintptr_t)path, (uint64_t)flags, 0);
+    if (fd < 0) errno = ENOENT;
+    return fd;
+}
+int stat(const char *path, struct stat *st)
+{
+    int fd = open(path, O_RDONLY);
+    if (fd < 0) return -1;
+    int r = fstat(fd, st);
+    close(fd);
+    return r;
+}
 int fstat(int fd, struct stat *st)
 {
-    (void)fd;
-    if (st) memset(st, 0, sizeof(*st));
+    struct ai_user_stat u;
+    int r = (int)ai_syscall3(AI_SYS_FSTAT, (uint64_t)fd,
+                             (uint64_t)(uintptr_t)&u, 0);
+    if (r) { errno = EBADF; return -1; }
+    memset(st, 0, sizeof(*st));
+    st->st_size = (off_t)u.size;
+    st->st_mode = u.mode ? S_IFDIR : S_IFREG;
     return 0;
 }
 int mkdir(const char *path, mode_t mode) { (void)path; (void)mode; errno = ENOSYS; return -1; }
-int access(const char *path, int mode) { (void)path; (void)mode; errno = ENOENT; return -1; }
+int access(const char *path, int mode)
+{
+    (void)mode;
+    return stat(path, &(struct stat){0}) ? -1 : 0;
+}
 int chdir(const char *path) { (void)path; errno = ENOSYS; return -1; }
 char *getcwd(char *buf, size_t n)
 {
     if (buf && n >= 2) { buf[0] = '/'; buf[1] = 0; return buf; }
     return (char *)0;
 }
-clock_t clock(void) { return 0; }
-time_t time(time_t *t) { if (t) *t = 0; return 0; }
+static uint64_t mono_ns(void)
+{ return ai_syscall0(AI_SYS_CLOCK); }
+clock_t clock(void) { return (clock_t)(mono_ns() / 1000); }
+time_t time(time_t *t)
+{ uint64_t ns = mono_ns(); time_t s = (time_t)(ns / 1000000000ULL);
+  if (t) *t = s; return s; }
 int gettimeofday(struct timeval *tv, void *tz)
 {
-    if (tv) { tv->tv_sec = 0; tv->tv_usec = 0; }
     (void)tz;
+    uint64_t ns = mono_ns();
+    if (tv) { tv->tv_sec = (time_t)(ns / 1000000000ULL);
+              tv->tv_usec = (int64_t)((ns / 1000ULL) % 1000000ULL); }
+    return 0;
+}
+int clock_gettime(int clk, struct timespec *tp)
+{
+    (void)clk;
+    uint64_t ns = mono_ns();
+    if (tp) { tp->tv_sec = (time_t)(ns / 1000000000ULL);
+              tp->tv_nsec = (long)(ns % 1000000000ULL); }
     return 0;
 }
 double difftime(time_t a, time_t b) { return (double)(a - b); }
@@ -89,18 +138,91 @@ int raise(int sig) { (void)sig; return 0; }
 int setjmp(jmp_buf env) { (void)env; return 0; }
 void longjmp(jmp_buf env, int val) { (void)env; _exit(val); for (;;) {} }
 
-/* ---------------- 堆 ---------------- */
-#define HEAP_SIZE (1u << 20)
-static uint8_t heap[HEAP_SIZE] __attribute__((aligned(16)));
-static size_t heap_used;
+/* ---------------- 堆：接 SBRK syscall 的真实分配器 ----------------
+ * 显式空闲双链表 + 边界标记，支持百 MiB 级单次分配、free 回收与相邻合并。
+ * 内核 proc_sys_sbrk 按 4KiB 页映射进程私有堆；这里只按页申请、自己切块。
+ */
+struct block {
+    uint64_t   size;            /* 含头的总字节数，bit0 = used */
+    struct block *next, *prev;  /* 空闲链表（仅未用块有效） */
+};
+#define BLK_HDR   ((sizeof(struct block) + 15) & ~(size_t)15)
+#define BLK_USED  1ULL
+#define BLK_SIZE(b) ((b)->size & ~BLK_USED)
+#define PAGE_SZ   4096ULL
+
+static struct block *g_free;
+static uint8_t *g_heap_lo, *g_heap_hi;
+
+static void fl_insert(struct block *b)
+{ b->prev = 0; b->next = g_free; if (g_free) g_free->prev = b; g_free = b; }
+static void fl_remove(struct block *b)
+{
+    if (b->prev) b->prev->next = b->next; else g_free = b->next;
+    if (b->next) b->next->prev = b->prev;
+    b->next = b->prev = 0;
+}
+/* 与物理相邻的空闲块合并（O(free_list) 扫描，堆规模下足够） */
+static void coalesce(struct block *b)
+{
+    for (int pass = 0; pass < 64; ++pass) {
+        int merged = 0;
+        for (struct block *f = g_free; f; f = f->next) {
+            if ((uint8_t *)f + BLK_SIZE(f) == (uint8_t *)b) {
+                fl_remove(f);
+                f->size = BLK_SIZE(f) + BLK_SIZE(b);
+                b = f; merged = 1; break;
+            }
+            if ((uint8_t *)b + BLK_SIZE(b) == (uint8_t *)f) {
+                fl_remove(f);
+                b->size = BLK_SIZE(b) + BLK_SIZE(f);
+                merged = 1; break;
+            }
+        }
+        if (!merged) break;
+    }
+    fl_insert(b);
+}
+
+static int heap_grow(size_t need)
+{
+    uint64_t inc = (need + PAGE_SZ - 1) & ~(PAGE_SZ - 1);
+    uint64_t old = ai_syscall3(AI_SYS_SBRK, (uint64_t)(int64_t)inc, 0, 0);
+    if (old == 0 || old == (uint64_t)-1) return -1;
+    if (!g_heap_lo) g_heap_lo = (uint8_t *)(uintptr_t)old;
+    g_heap_hi = (uint8_t *)(uintptr_t)(old + inc);
+    struct block *b = (struct block *)(void *)g_heap_lo;
+    if ((uint8_t *)b + BLK_HDR > g_heap_hi) return -1;
+    b->size = (uint64_t)(g_heap_hi - (uint8_t *)b) & ~BLK_USED;
+    b->next = b->prev = 0;
+    coalesce(b);
+    return 0;
+}
 
 void *malloc(size_t n)
 {
-    n = (n + 15) & ~(size_t)15;
-    if (!n || n > HEAP_SIZE - heap_used) { errno = ENOMEM; return (void *)0; }
-    void *p = heap + heap_used;
-    heap_used += n;
-    return p;
+    if (!n) return (void *)0;
+    size_t need = (n + BLK_HDR + 15) & ~(size_t)15;
+    for (int retry = 0; retry < 2; ++retry) {
+        for (struct block *f = g_free; f; f = f->next) {
+            uint64_t sz = BLK_SIZE(f);
+            if (sz < need) continue;
+            fl_remove(f);
+            if (sz - need >= BLK_HDR + 32) {
+                struct block *tail = (struct block *)(void *)((uint8_t *)f + need);
+                tail->size = sz - need;
+                tail->next = tail->prev = 0;
+                f->size = need | BLK_USED;
+                fl_insert(tail);
+            } else {
+                f->size = sz | BLK_USED;
+            }
+            return (void *)((uint8_t *)f + BLK_HDR);
+        }
+        if (heap_grow(need)) break;
+    }
+    errno = ENOMEM;
+    return (void *)0;
 }
 void *calloc(size_t n, size_t sz)
 {
@@ -110,18 +232,32 @@ void *calloc(size_t n, size_t sz)
     if (p) memset(p, 0, total);
     return p;
 }
+void free(void *p)
+{
+    if (!p) return;
+    struct block *b = (struct block *)(void *)((uint8_t *)p - BLK_HDR);
+    if (!(b->size & BLK_USED)) return;         /* 双重释放保护 */
+    b->size &= ~BLK_USED;
+    coalesce(b);
+}
 void *realloc(void *p, size_t n)
 {
     if (!p) return malloc(n);
     if (!n) { free(p); return (void *)0; }
-    /* bump allocator：整块区间内直接沿用 */
-    uint8_t *q = p;
-    if (q >= heap && q < heap + HEAP_SIZE) return p;
-    void *r = malloc(n);
-    if (r) memcpy(r, p, n);
-    return r;
+    struct block *b = (struct block *)(void *)((uint8_t *)p - BLK_HDR);
+    uint64_t old = BLK_SIZE(b) - BLK_HDR;
+    if (n <= old) return p;
+    void *q = malloc(n);
+    if (!q) return (void *)0;
+    memcpy(q, p, (size_t)old);
+    free(p);
+    return q;
 }
-void free(void *p) { (void)p; }   /* bump 不回收 */
+void *sbrk(intptr_t inc)
+{
+    uint64_t old = ai_syscall3(AI_SYS_SBRK, (uint64_t)inc, 0, 0);
+    return (old == (uint64_t)-1) ? (void *)-1 : (void *)(uintptr_t)old;
+}
 
 /* ---------------- 字符串 / 内存 ---------------- */
 void *memcpy(void *d, const void *s, size_t n)
@@ -354,23 +490,60 @@ int puts(const char *s)
     write(1, "\n", 1);
     return r + 1;
 }
-int fputs(const char *s, FILE *f) { return (int)write(f ? f->fd : 1, s, strlen(s)); }
+int fputs(const char *s, FILE *f)
+{ int fd = f ? f->fd : 1; return (fd >= 0 && fd <= 2) ? (int)write(fd, s, strlen(s)) : EOF; }
 int putchar(int c) { char b = (char)c; return (int)write(1, &b, 1); }
-int fputc(int c, FILE *f) { char b = (char)c; return (int)write(f ? f->fd : 1, &b, 1); }
+int fputc(int c, FILE *f)
+{ char b = (char)c; int fd = f ? f->fd : 1;
+  return (fd >= 0 && fd <= 2) ? (int)write(fd, &b, 1) : EOF; }
 int getchar(void) { return EOF; }
+#define FILE_SLOTS 16
+static FILE g_files[FILE_SLOTS];
+FILE *fopen(const char *path, const char *mode)
+{
+    (void)mode;                        /* 当前仅支持只读 */
+    int fd = open(path, O_RDONLY);
+    if (fd < 0) return (FILE *)0;
+    for (int i = 0; i < FILE_SLOTS; ++i)
+        if (!g_files[i].fd) { g_files[i].fd = fd + 1; g_files[i].eof = 0;
+                              g_files[i].err = 0; return &g_files[i]; }
+    close(fd);
+    errno = ENOMEM;
+    return (FILE *)0;
+}
+int fclose(FILE *f) { return close(f->fd - 1); }
+int fseek(FILE *f, long off, int whence)
+{
+    if (!f) return -1;
+    off_t r = lseek(f->fd - 1, (off_t)off, whence);
+    if (r == (off_t)-1) return -1;
+    f->eof = 0;
+    return 0;
+}
+long ftell(FILE *f)
+{ return f ? (long)lseek(f->fd - 1, 0, SEEK_CUR) : -1; }
+int feof(FILE *f) { return f ? f->eof : 0; }
+int ferror(FILE *f) { return f ? f->err : 0; }
+void clearerr(FILE *f) { if (f) { f->eof = f->err = 0; } }
+size_t fread(void *p, size_t sz, size_t n, FILE *f)
+{
+    if (!f || !sz || !n) return 0;
+    ssize_t got = read(f->fd - 1, p, sz * n);
+    if (got < 0) { f->err = 1; return 0; }
+    if ((size_t)got < sz * n) f->eof = 1;
+    return (size_t)got / sz;
+}
 size_t fwrite(const void *p, size_t sz, size_t n, FILE *f)
 {
-    size_t total = sz * n;
-    return (size_t)write(f ? f->fd : 1, p, total) / (sz ? sz : 1);
+    if (sz == 0 || n == 0) return 0;
+    if (f && f->fd >= 0 && f->fd <= 2) {
+        /* 标准流走串口 WRITE；无文件写 syscall，故只支持 stdout/stderr */
+        ssize_t w = write(f->fd, p, sz * n);
+        return w < 0 ? 0 : (size_t)w / sz;
+    }
+    errno = ENOSYS;
+    return 0;
 }
-size_t fread(void *p, size_t sz, size_t n, FILE *f)
-{ (void)p; (void)sz; (void)n; (void)f; return 0; }
-int fflush(FILE *f) { (void)f; return 0; }
-void setbuf(FILE *f, char *buf) { (void)f; (void)buf; }
-FILE *fopen(const char *path, const char *mode) { (void)path; (void)mode; errno = ENOENT; return (FILE *)0; }
-int fclose(FILE *f) { (void)f; return 0; }
-int fseek(FILE *f, long off, int whence) { (void)f; (void)off; (void)whence; errno = ENOSYS; return -1; }
-long ftell(FILE *f) { (void)f; return 0; }
 int remove(const char *path) { (void)path; errno = ENOSYS; return -1; }
 int rename(const char *a, const char *b) { (void)a; (void)b; errno = ENOSYS; return -1; }
 void perror(const char *s) { if (s && *s) fprintf(stderr, "%s: %s\n", s, strerror(errno)); }
@@ -474,3 +647,77 @@ int __cxa_atexit(void (*fn)(void *), void *arg, void *dso)
 int __cxa_guard_acquire(void *g) { (void)g; return 1; }
 void __cxa_guard_release(void *g) { (void)g; }
 void *__dso_handle = 0;
+
+/* ---------------- 文件映射（AI_SYS_MMAP / MUNMAP） ---------------- */
+void *mmap(void *addr, size_t len, int prot, int flags, int fd, off_t off)
+{
+    (void)addr; (void)flags;
+    uint64_t r = ai_syscall4(AI_SYS_MMAP, (uint64_t)fd, (uint64_t)off,
+                             (uint64_t)len, (uint64_t)prot);
+    if (r == (uint64_t)-1) { errno = ENOMEM; return (void *)-1; }
+    return (void *)(uintptr_t)r;
+}
+int munmap(void *addr, size_t len)
+{
+    int r = (int)ai_syscall3(AI_SYS_MUNMAP, (uint64_t)(uintptr_t)addr, len, 0);
+    if (r) errno = EINVAL;
+    return r;
+}
+
+/* ---------------- 单核线程降级桩 ----------------
+ * 无 SMP / futex，pthread_create 把函数体在当前线程同步执行（等价 n_threads=1）。
+ * AI_SYS_THREAD 由内核在同一调用栈执行，join 立即返回。
+ */
+int pthread_create(pthread_t *t, const void *attr, void *(*fn)(void *), void *arg)
+{
+    (void)attr;
+    if (!fn) return EINVAL;
+    if (t) *t = (pthread_t)1;
+    ai_syscall3(AI_SYS_THREAD, (uint64_t)(uintptr_t)fn,
+                (uint64_t)(uintptr_t)arg, 0);
+    return 0;
+}
+int pthread_join(pthread_t t, void **ret) { (void)t; if (ret) *ret = 0; return 0; }
+pthread_t pthread_self(void) { return (pthread_t)1; }
+int pthread_mutex_init(pthread_mutex_t *m, const void *a)
+{ (void)a; if (m) *m = (pthread_mutex_t)0; return 0; }
+int pthread_mutex_lock(pthread_mutex_t *m) { (void)m; return 0; }
+int pthread_mutex_unlock(pthread_mutex_t *m) { (void)m; return 0; }
+int pthread_mutex_destroy(pthread_mutex_t *m) { (void)m; return 0; }
+int pthread_cond_init(pthread_cond_t *c, const void *a)
+{ (void)a; if (c) *c = (pthread_cond_t)0; return 0; }
+int pthread_cond_wait(pthread_cond_t *c, pthread_mutex_t *m)
+{ (void)c; (void)m; return 0; }
+int pthread_cond_signal(pthread_cond_t *c) { (void)c; return 0; }
+int pthread_cond_broadcast(pthread_cond_t *c) { (void)c; return 0; }
+int pthread_cond_destroy(pthread_cond_t *c) { (void)c; return 0; }
+int pthread_once(pthread_once_t *o, void (*fn)(void))
+{ if (o && !*o) { *o = 1; if (fn) fn(); } return 0; }
+int sched_setaffinity(int pid, size_t sz, const void *mask)
+{ (void)pid; (void)sz; (void)mask; return 0; }
+int sched_getaffinity(int pid, size_t sz, void *mask)
+{ (void)pid; (void)sz; if (mask) *(unsigned char *)mask = 1; return 0; }
+unsigned int hardware_concurrency_stub(void) { return 1; }
+
+/* ---------------- 命令行解析 ---------------- */
+char *optarg = 0;
+int optind = 1, opterr = 1, optopt = 0;
+int getopt(int argc, char *const argv[], const char *opts)
+{
+    static int pos = 1;
+    if (optind >= argc || !argv[optind] || argv[optind][0] != '-') return -1;
+    char c = argv[optind][pos];
+    if (!c) { ++optind; pos = 1; return getopt(argc, argv, opts); }
+    const char *q = opts;
+    for (; *q; ++q) if (*q == c) break;
+    if (!*q) { optopt = c; return '?'; }
+    if (q[1] == ':') {
+        if (argv[optind][pos + 1]) { optarg = (char *)&argv[optind][pos + 1]; ++optind; pos = 1; }
+        else if (optind + 1 < argc) { optarg = (char *)argv[optind + 1]; optind += 2; pos = 1; }
+        else { optopt = c; return '?'; }
+    } else {
+        optarg = 0;
+        if (!argv[optind][pos + 1]) { ++optind; pos = 1; } else ++pos;
+    }
+    return c;
+}

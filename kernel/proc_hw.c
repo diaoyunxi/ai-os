@@ -34,6 +34,16 @@ static inline uint64_t rdmsr(uint32_t msr)
 { uint32_t lo, hi; __asm__ volatile("rdmsr" : "=a"(lo), "=d"(hi) : "c"(msr));
   return ((uint64_t)hi << 32) | lo; }
 
+static inline uint64_t read_cr4(void)
+{ uint64_t v; __asm__ volatile("mov %%cr4, %0" : "=r"(v)); return v; }
+static inline void write_cr4(uint64_t v)
+{ __asm__ volatile("mov %0, %%cr4" : : "r"(v) : "memory"); }
+static inline void xsetbv(uint32_t idx, uint64_t v)
+{ __asm__ volatile("xsetbv" : : "c"(idx), "a"((uint32_t)v), "d"((uint32_t)(v >> 32)) : "memory"); }
+static inline uint64_t xgetbv(uint32_t idx)
+{ uint32_t lo, hi; __asm__ volatile("xgetbv" : "=a"(lo), "=d"(hi) : "c"(idx));
+  return ((uint64_t)hi << 32) | lo; }
+
 static inline uint64_t read_cr0(void)
 { uint64_t v; __asm__ volatile("mov %%cr0, %0" : "=r"(v)); return v; }
 static inline void write_cr0(uint64_t v)
@@ -58,6 +68,26 @@ int vm_hw_has_1gb_pages(void)
 
 uint64_t proc_hw_cr2(void)
 { uint64_t v; __asm__ volatile("mov %%cr2, %0" : "=r"(v)); return v; }
+
+/* OSXSAVE + XCR0：让 ring3 使用 AVX/AVX2 不会 #UD（P5 的前置条件）。
+   xsetbv/xgetbv 用内联汇编，不要求内核自身编出 SIMD 指令。 */
+#define CR4_OSXSAVE (1ULL << 18)
+#define XCR0_X87    (1ULL << 0)
+#define XCR0_SSE    (1ULL << 1)
+#define XCR0_AVX    (1ULL << 2)
+
+void proc_hw_enable_simd(void)
+{
+    uint64_t cr4 = read_cr4();
+    if (!(cr4 & CR4_OSXSAVE)) write_cr4(cr4 | CR4_OSXSAVE);
+    if (read_cr4() & CR4_OSXSAVE) xsetbv(0, XCR0_X87 | XCR0_SSE | XCR0_AVX);
+}
+
+uint64_t proc_hw_xcr0(void)
+{
+    if (!(read_cr4() & CR4_OSXSAVE)) return 0;
+    return xgetbv(0);
+}
 
 void proc_hw_kernel_init(void)
 {

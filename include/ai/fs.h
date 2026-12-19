@@ -68,6 +68,9 @@ int  fs_read_file(const char *path, void *buf, uint32_t cap, uint32_t *got);
 int  fs_write_file(const char *path, const void *buf, uint32_t len, int create);
 int  fs_delete_file(const char *path);
 int  fs_stat(const char *path, uint32_t *size, int *is_dir);
+/* 按文件内偏移读（用户态 READ/MMAP 的底层，避免 O(n^2) 重读前缀） */
+int  fs_pread(const char *path, uint64_t off, void *buf,
+              uint32_t len, uint32_t *got);
 int  fs_selftest(void);       /* 回环镜像自检（host 测试共用同一套驱动代码） */
 
 #endif

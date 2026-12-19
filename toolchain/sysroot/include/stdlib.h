@@ -1,5 +1,8 @@
 #ifndef _AI_STDLIB_H
 #define _AI_STDLIB_H
+#ifdef __cplusplus
+extern "C" {
+#endif
 #include <stddef.h>
 void  *malloc(size_t n);
 void  *calloc(size_t n, size_t sz);
@@ -26,4 +29,7 @@ int    rand(void);
 void   srand(unsigned seed);
 #define EXIT_SUCCESS 0
 #define EXIT_FAILURE 1
+#ifdef __cplusplus
+}
+#endif
 #endif

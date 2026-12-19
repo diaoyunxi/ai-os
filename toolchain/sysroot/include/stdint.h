@@ -1,5 +1,8 @@
 #ifndef _AI_STDINT_H
 #define _AI_STDINT_H
+#ifdef __cplusplus
+extern "C" {
+#endif
 /* 用编译器预定义宏，保证与 GCC 自带的 stdint.h wrapper (#include_next) 兼容 */
 typedef __INT8_TYPE__   int8_t;
 typedef __INT16_TYPE__  int16_t;
@@ -26,4 +29,7 @@ typedef uint64_t uintmax_t;
 #define UINT32_MAX 4294967295U
 #define UINT64_MAX 18446744073709551615ULL
 #define SIZE_MAX   UINT64_MAX
+#ifdef __cplusplus
+}
+#endif
 #endif

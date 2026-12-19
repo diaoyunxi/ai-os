@@ -580,6 +580,38 @@ static int fat_read(struct volume *v, const char *path, void *buf,
     return 0;
 }
 
+
+/* 从文件内 off 起读 len 字节：沿簇链跳到起点后逐簇拷贝 */
+static int fat_pread(struct volume *v, const char *path, uint64_t off,
+                     void *buf, uint32_t len, uint32_t *got)
+{
+    struct find_ctx e;
+    struct fat_priv *f = v->priv;
+    if (fat_lookup(v, path, &e, (uint32_t *)0)) return -1;
+    if (e.raw[11] & FAT_ATTR_DIR) return -1;
+    if (off >= e.size) { if (got) *got = 0; return 0; }
+    uint64_t want64 = e.size - off < len ? e.size - off : len;
+    uint32_t want = (uint32_t)want64;
+    uint32_t c = e.clus;
+    uint64_t skip = off;
+    for (int guard = 0; c && c < fat_bad(f) && skip >= f->cluster_size && guard < 1000000; ++guard) {
+        skip -= f->cluster_size;
+        c = fat_get(v, c);
+    }
+    uint32_t n = 0;
+    uint8_t *out = buf;
+    for (int guard = 0; c && c < fat_bad(f) && n < want && guard < 1000000; ++guard) {
+        if (cluster_read(v, c, clbuf)) break;
+        uint32_t start = (guard == 0) ? (uint32_t)skip : 0;
+        uint32_t take = f->cluster_size - start < want - n ? f->cluster_size - start : want - n;
+        fs_memcpy(out + n, clbuf + start, take);
+        n += take;
+        c = fat_get(v, c);
+    }
+    if (got) *got = n;
+    return 0;
+}
+
 static int fat_write(struct volume *v, const char *path, const void *buf,
                      uint32_t len, int create)
 {
@@ -666,4 +698,5 @@ static const struct fs_ops fat_ops = {
     .write = fat_write,
     .del   = fat_del,
     .stat  = fat_stat,
+    .pread = fat_pread,
 };

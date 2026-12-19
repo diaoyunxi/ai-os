@@ -1,0 +1,19 @@
+#pragma once
+#include <utility>
+namespace std {
+template <class I, class T> I find(I a, I b, const T &v){ for(;a!=b;++a) if(*a==v)return a; return b; }
+template <class I, class F> I find_if(I a, I b, F f){ for(;a!=b;++a) if(f(*a))return a; return b; }
+template <class I, class F> F for_each(I a, I b, F f){ for(;a!=b;++a) f(*a); return f; }
+template <class I, class T> bool contains(I a, I b, const T &v){ return find(a,b,v)!=b; }
+template <class I, class T> I lower_bound(I a, I b, const T &v){ while(a<b){ auto m=a+(b-a)/2; if(*m<v)a=m+1;else b=m;} return a; }
+template <class I, class C> void sort(I a, I b, C c){ for(I i=a;i<b;++i) for(I j=i;j>a&&c(*j,*(j-1));--j) swap(*j,*(j-1)); }
+template <class I> void sort(I a, I b){ sort(a,b,[](auto &x,auto &y){return x<y;}); }
+template <class I> void reverse(I a, I b){ while(a<b && a!=--b) swap(*a++,*b); }
+template <class T> const T &min(const T &a,const T &b){ return a<b?a:b; }
+template <class T> const T &max(const T &a,const T &b){ return b<a?a:b; }
+template <class T> const T &clamp(const T &v,const T &lo,const T &hi){ return v<lo?lo:(hi<v?hi:v); }
+template <class I, class T> void fill(I a, I b, const T &v){ for(;a!=b;++a)*a=v; }
+template <class I, class O> O copy(I a, I b, O o){ for(;a!=b;++a)*o++=*a; return o; }
+template <class I, class T> T accumulate(I a, I b, T v){ for(;a!=b;++a)v+=*a; return v; }
+template <class T> void swap_ranges(T *a, T *b, size_t n){ for(size_t i=0;i<n;++i)swap(a[i],b[i]); }
+}

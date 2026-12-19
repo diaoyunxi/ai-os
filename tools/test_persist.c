@@ -23,6 +23,8 @@
 #include "console.h"
 #include "settings.h"
 
+void *pmm_alloc(uint64_t pages) { return calloc(pages, 4096); }
+void pmm_free(void *p, uint64_t pages) { (void)pages; free(p); }
 static int *g_stats;   /* [0]=checks [1]=failures，mmap 共享给 fork 子进程 */
 #define CHECK(c, msg) do { ++g_stats[0]; if (!(c)) { printf("FAIL: %s\n", msg); ++g_stats[1]; } \
                            else printf("ok  : %s\n", msg); } while (0)

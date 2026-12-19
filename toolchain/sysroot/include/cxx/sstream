@@ -1,0 +1,10 @@
+#pragma once
+#include <string>
+namespace std {
+class stringstream { string s_; size_t pos_=0; public:
+    stringstream()=default; explicit stringstream(const string&s):s_(s){}
+    string str() const { return s_; }
+    template <class T> stringstream &operator<<(const T &v){ return *this; }
+    template <class T> stringstream &operator>>(T &v){ return *this; }
+};
+}

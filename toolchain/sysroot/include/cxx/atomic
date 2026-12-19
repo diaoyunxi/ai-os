@@ -1,0 +1,28 @@
+#pragma once
+#include <stdint.h>
+namespace std {
+enum memory_order { memory_order_relaxed, memory_order_consume, memory_order_acquire,
+                    memory_order_release, memory_order_acq_rel, memory_order_seq_cst };
+template <class T> class atomic {
+    volatile T v_;
+public:
+    atomic():v_(){} atomic(T v):v_(v){}
+    T load(memory_order o = memory_order_seq_cst) const { (void)o; return v_; }
+    void store(T v, memory_order o = memory_order_seq_cst) { (void)o; v_ = v; }
+    T exchange(T v, memory_order o = memory_order_seq_cst) { (void)o; T r=v_; v_=v; return r; }
+    bool compare_exchange_strong(T &e, T v, memory_order o = memory_order_seq_cst) {
+        (void)o; if(v_==e){v_=v;return true;} e=v_; return false; }
+    T fetch_add(T v, memory_order o = memory_order_seq_cst) { (void)o; T r=v_; v_+=v; return r; }
+    T fetch_sub(T v, memory_order o = memory_order_seq_cst) { (void)o; T r=v_; v_-=v; return r; }
+    T operator++(){ return ++v_; }
+    T operator++(int){ return v_++; }
+    T operator--(){ return --v_; }
+    operator T() const { return v_; }
+    T operator=(T v){ store(v); return v; }
+};
+using atomic_int = atomic<int>;
+using atomic_uint = atomic<unsigned>;
+using atomic_bool = atomic<bool>;
+using atomic_flag = atomic<bool>;
+template <class T> using atomic_ulong = atomic<unsigned long>;
+}

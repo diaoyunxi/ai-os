@@ -1,5 +1,8 @@
 #ifndef _AI_UNISTD_H
 #define _AI_UNISTD_H
+#ifdef __cplusplus
+extern "C" {
+#endif
 #include <sys/types.h>
 #include <stdint.h>
 #define STDIN_FILENO  0
@@ -22,4 +25,7 @@ void    _exit(int status) __attribute__((noreturn));
 #define R_OK 4
 #define W_OK 2
 #define X_OK 1
+#ifdef __cplusplus
+}
+#endif
 #endif

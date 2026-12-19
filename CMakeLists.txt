@@ -46,6 +46,7 @@ add_executable(AIKERNEL.ELF
     kernel/vm.c
     kernel/proc.c
     kernel/proc_hw.c
+    kernel/usercall.c
     user/aish_core.c)
 target_include_directories(AIKERNEL.ELF PRIVATE include)
 set_target_properties(AIKERNEL.ELF PROPERTIES SUFFIX "" LINKER_LANGUAGE C)

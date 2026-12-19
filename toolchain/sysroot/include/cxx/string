@@ -1,0 +1,90 @@
+#pragma once
+#include <stddef.h>
+#include <stdint.h>
+#include <string.h>
+#include <stdlib.h>
+#include <utility>
+#include <limits>
+namespace std {
+template <class C> class basic_string {
+    C *d_ = nullptr; size_t n_ = 0, cap_ = 0;
+    void ensure(size_t n) { if (n+1 <= cap_) return; size_t c = cap_?cap_*2:16; if(c<n+1)c=n+1;
+        C *p=(C*)malloc(c*sizeof(C)); if(d_){memcpy(p,d_,(n_+1)*sizeof(C));free(d_);} d_=p;cap_=c; }
+public:
+    using value_type = C;
+    static const size_t npos = (size_t)-1;
+    basic_string() { ensure(0); d_[0]=0; }
+    basic_string(const C *s) { size_t k=0; while(s&&s[k])++k; ensure(k); if(k)memcpy(d_,s,k*sizeof(C)); n_=k; d_[n_]=0; }
+    basic_string(const C *s, size_t k) { ensure(k); if(k)memcpy(d_,s,k*sizeof(C)); n_=k; d_[n_]=0; }
+    basic_string(size_t k, C c) { ensure(k); for(size_t i=0;i<k;++i)d_[i]=c; n_=k; d_[n_]=0; }
+    basic_string(const basic_string &o):basic_string(o.d_,o.n_){}
+    basic_string(basic_string &&o) noexcept :d_(o.d_),n_(o.n_),cap_(o.cap_){o.d_=nullptr;o.n_=o.cap_=0;}
+    ~basic_string(){ if(d_)free(d_); }
+    basic_string &operator=(const basic_string &o){ if(this!=&o){ clear(); append(o.d_,o.n_);} return *this; }
+    basic_string &operator=(const C *s){ clear(); return append(s); }
+    const C *c_str() const { return d_ ? d_ : (const C*)""; }
+    const C *data() const { return c_str(); }
+    C *data() { return d_; }
+    size_t size() const { return n_; }
+    size_t length() const { return n_; }
+    bool empty() const { return !n_; }
+    void clear(){ n_=0; if(d_)d_[0]=0; }
+    C &operator[](size_t i){ return d_[i]; }
+    const C &operator[](size_t i) const { return d_[i]; }
+    C &back(){ return d_[n_-1]; }
+    const C *begin() const { return d_; }
+    const C *end() const { return d_+n_; }
+    C *begin(){ return d_; }
+    C *end(){ return d_+n_; }
+    basic_string &append(const C *s, size_t k){ ensure(n_+k); memcpy(d_+n_,s,k*sizeof(C)); n_+=k; d_[n_]=0; return *this; }
+    basic_string &append(const C *s){ size_t k=0;while(s&&s[k])++k; return append(s,k); }
+    basic_string &append(const basic_string &o){ return append(o.d_,o.n_); }
+    basic_string &append(size_t k, C c){ ensure(n_+k); for(size_t i=0;i<k;++i)d_[n_+i]=c; n_+=k; d_[n_]=0; return *this; }
+    basic_string &operator+=(const C *s){ return append(s); }
+    basic_string &operator+=(const basic_string &o){ return append(o); }
+    basic_string &operator+=(C c){ return append(1,c); }
+    void push_back(C c){ append(1,c); }
+    void pop_back(){ if(n_)d_[--n_]=0; }
+    void reserve(size_t n){ ensure(n); }
+    void resize(size_t n, C c=0){ if(n>n_){ensure(n);for(size_t i=n_;i<n;++i)d_[i]=c;} n_=n; if(d_)d_[n_]=0; }
+    int compare(const basic_string &o) const { size_t k=n_<o.n_?n_:o.n_; int c=memcmp(d_,o.d_,k); return c?c:(n_<o.n_?-1:(n_>o.n_?1:0)); }
+    int compare(const C *s) const { return compare(basic_string(s)); }
+    size_t find(C c, size_t pos=0) const { for(size_t i=pos;i<n_;++i)if(d_[i]==c)return i; return npos; }
+    size_t find(const C *s, size_t pos=0) const { size_t k=0;while(s[k])++k; for(size_t i=pos;i+k<=n_;++i)if(!memcmp(d_+i,s,k))return i; return npos; }
+    size_t find(const basic_string &o, size_t pos=0) const { return find(o.c_str(),pos); }
+    size_t rfind(C c) const { for(size_t i=n_;i>0;--i)if(d_[i-1]==c)return i-1; return npos; }
+    basic_string substr(size_t p=0, size_t k=npos) const { if(p>n_)p=n_; if(k>n_-p)k=n_-p; return basic_string(d_+p,k); }
+    void swap(basic_string &o){ auto d=d_;auto n=n_;auto c=cap_;d_=o.d_;n_=o.n_;cap_=o.cap_;o.d_=d;o.n_=n;o.cap_=c; }
+};
+using string = basic_string<char>;
+inline string operator+(const string &a, const string &b){ string r(a); r+=b; return r; }
+inline string operator+(const string &a, const char *b){ string r(a); r+=b; return r; }
+inline string operator+(const char *a, const string &b){ string r(a); r+=b; return r; }
+inline bool operator==(const string &a,const string &b){ return a.compare(b)==0; }
+inline bool operator==(const string &a,const char *b){ return a.compare(b)==0; }
+inline bool operator!=(const string &a,const string &b){ return a.compare(b)!=0; }
+inline bool operator<(const string &a,const string &b){ return a.compare(b)<0; }
+inline string to_string(long long v){ char b[32]; int k=0; if(!v)b[k++]='0'; if(v<0){v=-v;}
+    char t[32];int m=0; while(v){t[m++]=(char)('0'+v%10);v/=10;} if(0){} for(int i=m-1;i>=0;--i)b[k++]=t[i]; return string(b,(size_t)k); }
+inline string to_string(unsigned long long v){ return to_string((long long)v); }
+inline string to_string(int v){ return to_string((long long)v); }
+inline string to_string(unsigned v){ return to_string((long long)v); }
+inline string to_string(double v){ return string("0"); }
+class string_view {
+    const char *p_; size_t n_;
+public:
+    string_view():p_(nullptr),n_(0){}
+    string_view(const char *p):p_(p),n_(p?strlen(p):0){}
+    string_view(const char *p,size_t n):p_(p),n_(n){}
+    string_view(const string &s):p_(s.data()),n_(s.size()){}
+    const char *data() const { return p_; }
+    size_t size() const { return n_; }
+    bool empty() const { return !n_; }
+    char operator[](size_t i) const { return p_[i]; }
+    const char *begin() const { return p_; }
+    const char *end() const { return p_+n_; }
+    string_view substr(size_t p,size_t k=(size_t)-1) const { if(k>n_-p)k=n_-p; return string_view(p_+p,k); }
+    size_t find(char c) const { for(size_t i=0;i<n_;++i)if(p_[i]==c)return i; return (size_t)-1; }
+};
+inline bool operator==(string_view a,string_view b){ return a.size()==b.size() && !memcmp(a.data(),b.data(),a.size()); }
+}

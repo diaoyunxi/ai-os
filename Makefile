@@ -20,7 +20,8 @@ KERNEL_OBJS := $(BUILD)/kernel/entry.o $(BUILD)/kernel/kmain.o \
                  blkdev.o blkdev_hw.o vfs.o fat.o ext.o ntfs.o) \
                $(BUILD)/kernel/persist.o $(BUILD)/kernel/shell.o \
                $(BUILD)/kernel/vm.o $(BUILD)/kernel/proc.o \
-               $(BUILD)/kernel/proc_hw.o $(BUILD)/kernel/aish_core.o
+               $(BUILD)/kernel/proc_hw.o $(BUILD)/kernel/usercall.o \
+               $(BUILD)/kernel/aish_core.o
 EFI_OBJS    := $(BUILD)/boot/uefi.o $(BUILD)/boot/jump.o
 
 LATIN_FONT  ?= auto
@@ -31,10 +32,12 @@ CROSS_PREFIX  := $(CROSS_BUILD)/prefix/bin/x86_64-ai-elf-
 CROSS_SYSROOT := $(CROSS_BUILD)/sysroot
 USER_CFLAGS   := -O2 -ffreestanding -fno-builtin -fno-pic -fno-pie \
                  -static -nostartfiles -nodefaultlibs -T toolchain/linker/user.ld \
-                 -Wl,--build-id=none \
+                 -Wl,--build-id=none -fno-stack-protector -mno-red-zone \
                  -I$(CROSS_SYSROOT)/usr/include -L$(CROSS_SYSROOT)/usr/lib
+USER_CXXFLAGS := -std=c++17 -fno-exceptions -fno-rtti -nostdinc++ \
+                 -I$(CROSS_SYSROOT)/usr/include/cxx
 
-.PHONY: all clean inspect cmake-kernel font cross-user test-net test-wifi test-wifi-flow test-fs test-shell test-persist test-proc
+.PHONY: all clean inspect cmake-kernel font cross-user test-net test-wifi test-wifi-flow test-fs test-shell test-persist test-proc test-usercall test-gguf
 
 all: $(BUILD)/ai-os.img
 
@@ -152,6 +155,23 @@ test-proc:
 		-I include -I kernel tools/test_proc.c \
 		kernel/vm.c kernel/proc.c -o $(BUILD)/test_proc
 	$(BUILD)/test_proc
+
+# 真实 GGUF 解析 + Q8_0/RMSNorm/GEMV 算子链 + malloc 回收（host 交叉验证）
+test-gguf:
+	python3 tools/make_tiny_gguf.py
+	$(CC) -O2 -std=gnu11 -Wall -Wextra -I user \
+		tools/test_gguf_infer.c user/infer_core.c -o $(BUILD)/test_gguf_infer -lm
+	$(BUILD)/test_gguf_infer $(BUILD)/tiny.gguf $(BUILD)/tiny.gguf.expected
+
+# 用户态 syscall 扩展层测试：真实 usercall.c + 全部 FS 驱动 + 回环镜像
+test-usercall:
+	python3 tools/make_test_fs.py
+	$(CC) -O1 -g -std=gnu11 -Wall -Wextra -Wno-unused-parameter \
+		-I include -I kernel -I kernel/fs \
+		tools/test_usercall.c kernel/usercall.c \
+		kernel/fs/blkdev.c kernel/fs/vfs.c kernel/fs/fat.c \
+		kernel/fs/ext.c kernel/fs/ntfs.c -o $(BUILD)/test_usercall
+	$(BUILD)/test_usercall $(BUILD)/fsimg
 
 # 用造好的交叉编译器把 C/C++ 示例编译成 AI OS 用户态 ELF
 cross-user:

@@ -26,6 +26,7 @@ static void sname(char *d, const char *s, uint32_t cap)
 void proc_init(const struct ai_boot_info *bi)
 {
     vm_init(bi);
+    proc_hw_enable_simd();
     proc_hw_kernel_init();
     memzero(procs, sizeof(procs));
     g_cur = (struct proc *)0;

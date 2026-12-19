@@ -1,0 +1,40 @@
+#pragma once
+#include <stddef.h>
+#include <utility>
+namespace std {
+template <class T> class unique_ptr {
+    T *p_ = nullptr;
+public:
+    unique_ptr() = default;
+    explicit unique_ptr(T *p):p_(p){}
+    unique_ptr(unique_ptr &&o) noexcept : p_(o.p_) { o.p_=nullptr; }
+    unique_ptr &operator=(unique_ptr &&o) noexcept { reset(o.release()); return *this; }
+    unique_ptr(const unique_ptr&) = delete;
+    unique_ptr &operator=(const unique_ptr&) = delete;
+    ~unique_ptr(){ delete p_; }
+    T *get() const { return p_; }
+    T *release(){ T*p=p_;p_=nullptr;return p; }
+    void reset(T *p=nullptr){ delete p_; p_=p; }
+    T &operator*() const { return *p_; }
+    T *operator->() const { return p_; }
+    explicit operator bool() const { return p_ != nullptr; }
+};
+template <class T> class shared_ptr {
+    struct Ctl { T *p; int refs; };
+    Ctl *c_ = nullptr;
+public:
+    shared_ptr() = default;
+    explicit shared_ptr(T *p):c_(new Ctl{p,1}){}
+    shared_ptr(const shared_ptr &o):c_(o.c_){ if(c_)++c_->refs; }
+    shared_ptr(shared_ptr &&o) noexcept : c_(o.c_) { o.c_=nullptr; }
+    ~shared_ptr(){ if(c_ && !--c_->refs){ delete c_->p; delete c_; } }
+    T *get() const { return c_?c_->p:nullptr; }
+    T &operator*() const { return *get(); }
+    T *operator->() const { return get(); }
+    explicit operator bool() const { return get() != nullptr; }
+    int use_count() const { return c_?c_->refs:0; }
+    void reset(){ if(c_&&!--c_->refs){delete c_->p;delete c_;} c_=nullptr; }
+};
+template <class T, class... A> unique_ptr<T> make_unique(A&&... a){ return unique_ptr<T>(new T(static_cast<A&&>(a)...)); }
+template <class T, class... A> shared_ptr<T> make_shared(A&&... a){ return shared_ptr<T>(new T(static_cast<A&&>(a)...)); }
+}

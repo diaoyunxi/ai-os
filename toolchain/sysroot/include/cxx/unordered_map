@@ -1,0 +1,44 @@
+#pragma once
+#include <vector>
+#include <utility>
+#include <functional>
+namespace std {
+/* 线性探测式最小实现：不依赖哈希桶/异常，适合千级条目；
+   llama.cpp 分词器 15 万条 merges 在此实现下会退化，路线 A 不使用该路径。 */
+template <class K, class V, class H = hash<K>> class unordered_map {
+public:
+    using value_type = pair<const K, V>;
+private:
+    vector<pair<K,V>> d_;
+public:
+    unordered_map() = default;
+    size_t size() const { return d_.size(); }
+    bool empty() const { return d_.empty(); }
+    void clear() { d_.clear(); }
+    void reserve(size_t n) { d_.reserve(n); }
+    V &operator[](const K &k) {
+        for (auto &x : d_) if (x.first == k) return x.second;
+        d_.push_back(pair<K,V>(k, V()));
+        return d_.back().second;
+    }
+    V &at(const K &k) { return operator[](k); }
+    template <class... A> pair<bool,bool> emplace(const K &k, A&&... a) {
+        for (auto &x : d_) if (x.first == k) return {false,false};
+        d_.push_back(pair<K,V>(k, V(static_cast<A&&>(a)...)));
+        return {true,true};
+    }
+    auto find(const K &k) -> pair<K,V>* { for (auto &x : d_) if (x.first == k) return &x; return nullptr; }
+    auto find(const K &k) const -> const pair<K,V>* { for (auto &x : d_) if (x.first == k) return &x; return nullptr; }
+    bool contains(const K &k) const { return find(k) != nullptr; }
+    size_t count(const K &k) const { return contains(k) ? 1 : 0; }
+    size_t erase(const K &k) {
+        for (size_t i=0;i<d_.size();++i) if (d_[i].first==k) { d_[i]=d_.back(); d_.pop_back(); return 1; }
+        return 0;
+    }
+    auto begin() { return d_.begin(); }
+    auto end() { return d_.end(); }
+    auto begin() const { return d_.begin(); }
+    auto end() const { return d_.end(); }
+};
+template <class K, class V> class unordered_multimap : public unordered_map<K,V> {};
+}

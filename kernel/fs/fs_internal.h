@@ -21,6 +21,8 @@ struct fs_ops {
                  uint32_t len, int create);
     int (*del)(struct volume *v, const char *path);
     int (*stat)(struct volume *v, const char *path, uint32_t *size, int *is_dir);
+    int (*pread)(struct volume *v, const char *path, uint64_t off,
+                 void *buf, uint32_t len, uint32_t *got);
 };
 
 struct volume {

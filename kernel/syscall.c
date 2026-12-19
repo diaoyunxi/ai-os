@@ -6,6 +6,7 @@
 #include <ai/syscall.h>
 #include "console.h"
 #include "proc.h"
+#include "usercall.h"
 
 #define MSR_EFER          0xc0000080u
 #define MSR_STAR          0xc0000081u
@@ -23,7 +24,8 @@ static struct ai_percpu g_cpu;
 static uint8_t g_sys_stack[16384] __attribute__((aligned(16)));
 
 extern void ai_syscall_entry(void);
-uint64_t ai_syscall_handler(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3)
+uint64_t ai_syscall_handler(uint64_t num, uint64_t a1, uint64_t a2,
+                            uint64_t a3, uint64_t a4)
     __attribute__((used));
 
 static inline void wrmsr(uint32_t msr, uint64_t value)
@@ -39,7 +41,8 @@ static inline uint64_t rdmsr(uint32_t msr)
     return ((uint64_t)hi << 32) | lo;
 }
 
-uint64_t ai_syscall_handler(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3)
+uint64_t ai_syscall_handler(uint64_t num, uint64_t a1, uint64_t a2,
+                            uint64_t a3, uint64_t a4)
 {
     switch (num) {
     case AI_SYS_WRITE:
@@ -47,8 +50,13 @@ uint64_t ai_syscall_handler(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3)
         if (proc_check_user_range((const void *)(uintptr_t)a2, a3)) return (uint64_t)-1;
         console_serial_write((const char *)(uintptr_t)a2, a3);
         return a3;
-    case AI_SYS_EXIT:
+    case AI_SYS_EXIT: {
+        struct proc *pe = proc_current();
+        if (pe) usercall_on_exit(pe->pid);
         proc_exit_current((int)a1);
+        proc_hw_idle_wait();
+        return 0;
+    }
         proc_hw_idle_wait();     /* 开中断等 IRQ0 调度切走，不再返回 */
         return 0;
     case AI_SYS_SBRK:
@@ -60,6 +68,29 @@ uint64_t ai_syscall_handler(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3)
         struct proc *p = proc_current();
         return p ? (uint64_t)p->pid : 0;
     }
+    case AI_SYS_OPEN:
+        return (uint64_t)(int64_t)usercall_open((const char *)(uintptr_t)a1,
+                                                (int)a2, (int)a3);
+    case AI_SYS_CLOSE:
+        return (uint64_t)(int64_t)usercall_close((int)a1);
+    case AI_SYS_READ:
+        return (uint64_t)usercall_read((int)a1, (void *)(uintptr_t)a2, a3);
+    case AI_SYS_LSEEK:
+        return (uint64_t)usercall_lseek((int)a1, (int64_t)a2, (int)a3);
+    case AI_SYS_FSTAT:
+        return (uint64_t)(int64_t)usercall_fstat((int)a1,
+                            (struct ai_user_stat *)(uintptr_t)a2);
+    case AI_SYS_CLOCK:
+        return (uint64_t)(int64_t)usercall_clock((int)a1,
+                            (struct ai_timespec *)(uintptr_t)a2);
+    case AI_SYS_MMAP:
+        return usercall_mmap((int)a1, a2, a3, (int)a4);
+    case AI_SYS_MUNMAP:
+        return (uint64_t)(int64_t)usercall_munmap(a1, a2);
+    case AI_SYS_THREAD:
+        return usercall_thread(a1, a2);
+    case AI_SYS_XCR0:
+        return proc_hw_xcr0();
     default:
         return (uint64_t)-1;
     }
@@ -94,6 +125,7 @@ __asm__(
     "    pushq %rcx\n"              /* sysret 用的 rip */
     "    pushq %rax\n"              /* 调用号暂存 */
     "    movq %rdx, %rcx\n"         /* a3 -> 第 4 参数 */
+    "    movq %r10, %r8\n"         /* a4 -> 第 5 参数（syscall 的 rcx 被破坏） */
     "    movq %rsi, %rdx\n"         /* a2 -> 第 3 参数 */
     "    movq %rdi, %rsi\n"         /* a1 -> 第 2 参数 */
     "    popq %rdi\n"               /* num -> 第 1 参数 */

@@ -459,6 +459,31 @@ int fs_stat(const char *path, uint32_t *size, int *is_dir)
     return v->ops->stat(v, rest, size, is_dir);
 }
 
+
+int fs_pread(const char *path, uint64_t off, void *buf, uint32_t len, uint32_t *got)
+{
+    struct volume *v; const char *rest;
+    if (parse_path(path, &v, &rest)) return -1;
+    if (v->ops->pread) return v->ops->pread(v, rest, off, buf, len, got);
+    /* NTFS 等未实现按偏移读的卷：整文件读进临时页缓冲后截取（小文件可用） */
+    uint64_t cap = off + len;
+    uint64_t pages = (cap + 0xfff) / 0x1000;
+    extern void *pmm_alloc(uint64_t pages);
+    extern void pmm_free(void *p, uint64_t pages);
+    uint8_t *tmp = (uint8_t *)pmm_alloc(pages);
+    if (!tmp) return -1;
+    uint32_t n = 0;
+    int rc = v->ops->read(v, rest, tmp, (uint32_t)cap, &n);
+    if (!rc) {
+        uint32_t take = (off < n && n - off < len) ? (uint32_t)(n - off) :
+                        (off < n ? len : 0);
+        fs_memcpy(buf, tmp + off, take);
+        if (got) *got = take;
+    }
+    pmm_free(tmp, pages);
+    return rc;
+}
+
 static int fs_selftest_cb(const char *name, uint32_t size, int is_dir, void *ctx)
 { (void)name; (void)size; (void)is_dir; ++*(int *)ctx; return 0; }
 

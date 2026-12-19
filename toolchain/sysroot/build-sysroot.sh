@@ -12,9 +12,10 @@ AR="${AI_AR:-$PREFIX/bin/$TARGET-ar}"
 CFLAGS="-O2 -std=gnu11 -ffreestanding -fno-builtin -fno-stack-protector -fno-pic -fno-pie -mno-red-zone -Wall -Wextra"
 
 echo "==> install AI OS sysroot headers -> $SYSROOT/usr/include"
-mkdir -p "$SYSROOT/usr/include/ai" "$SYSROOT/usr/lib"
+mkdir -p "$SYSROOT/usr/include/ai" "$SYSROOT/usr/include/cxx" "$SYSROOT/usr/lib"
 cp -r "$ROOT/toolchain/sysroot/include/." "$SYSROOT/usr/include/"
 cp "$ROOT/include/ai/syscall.h" "$SYSROOT/usr/include/ai/syscall.h"
+cp -r "$ROOT/toolchain/sysroot/include/cxx/." "$SYSROOT/usr/include/cxx/"
 
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
@@ -24,5 +25,11 @@ echo "==> cross-compile crt0.o / libc.a with $CC"
 cp "$TMP/crt0.o" "$SYSROOT/usr/lib/crt0.o"
 "$AR" rcs "$SYSROOT/usr/lib/libc.a" "$TMP/libc.o"
 "$AR" rcs "$SYSROOT/usr/lib/libm.a"     # 空归档，满足 -lm
+
+echo "==> cross-compile mini-std C++ ABI -> libai_cxx.a"
+"$CC" $CFLAGS -x c++ -std=c++17 -fno-exceptions -fno-rtti \
+    -I"$SYSROOT/usr/include" -I"$SYSROOT/usr/include/cxx" \
+    -c "$ROOT/toolchain/sysroot/src/cxxabi.cpp" -o "$TMP/cxxabi.o"
+"$AR" rcs "$SYSROOT/usr/lib/libai_cxx.a" "$TMP/cxxabi.o"
 
 echo "==> sysroot ready: $SYSROOT"

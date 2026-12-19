@@ -1,0 +1,12 @@
+#pragma once
+#include <stddef.h>
+namespace std {
+template <class T> class initializer_list {
+    const T *p_; size_t n_;
+public:
+    initializer_list(const T *p, size_t n) : p_(p), n_(n) {}
+    size_t size() const { return n_; }
+    const T *begin() const { return p_; }
+    const T *end() const { return p_ + n_; }
+};
+}

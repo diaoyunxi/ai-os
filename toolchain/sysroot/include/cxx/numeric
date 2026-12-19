@@ -1,0 +1,5 @@
+#pragma once
+namespace std {
+template <class I, class T> T accumulate(I a, I b, T v){ for(;a!=b;++a)v+=*a; return v; }
+template <class I, class T> void iota(I a, I b, T v){ for(;a!=b;++a)*a++ = v++; }
+}

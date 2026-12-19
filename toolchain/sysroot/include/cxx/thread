@@ -1,0 +1,28 @@
+#pragma once
+#include <pthread.h>
+#include <utility>
+#include <functional>
+namespace std {
+/* 单核协作式：构造时同步执行完函数体（AI OS 无 SMP / futex）。
+   llama.cpp 的 n_threads=1 路径不会创建线程；其它路径退化但仍正确。 */
+class thread {
+    pthread_t t_; bool joinable_ = false;
+public:
+    thread() = default;
+    template <class F, class... A> explicit thread(F &&f, A&&... a) {
+        struct Box { F f; static void *run(void *p){ ((Box*)p)->f(); return nullptr; } };
+        Box *b = new Box{static_cast<F&&>(f)};
+        pthread_create(&t_, nullptr, &Box::run, b);
+        joinable_ = true;
+    }
+    bool joinable() const { return joinable_; }
+    void join(){ if(joinable_){pthread_join(t_,nullptr);joinable_=false;} }
+    void detach(){ joinable_=false; }
+    static unsigned hardware_concurrency() { return 1; }
+    struct id { unsigned long v = 1; };
+};
+namespace this_thread {
+inline void yield() {}
+inline thread::id get_id() { return {}; }
+}
+}

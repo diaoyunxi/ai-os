@@ -1,5 +1,8 @@
 #ifndef _AI_STRING_H
 #define _AI_STRING_H
+#ifdef __cplusplus
+extern "C" {
+#endif
 #include <stddef.h>
 void  *memcpy(void *d, const void *s, size_t n);
 void  *memmove(void *d, const void *s, size_t n);
@@ -22,4 +25,7 @@ char  *strerror(int err);
 size_t strspn(const char *s, const char *set);
 size_t strcspn(const char *s, const char *set);
 char  *strtok(char *s, const char *sep);
+#ifdef __cplusplus
+}
+#endif
 #endif

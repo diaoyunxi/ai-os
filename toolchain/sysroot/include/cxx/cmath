@@ -1,0 +1,9 @@
+#pragma once
+#include <math.h>
+namespace std {
+using ::fabs; using ::floor; using ::ceil; using ::sqrt; using ::pow; using ::log; using ::exp; using ::fmod;
+inline double sin(double x){return __builtin_sin(x);} inline double cos(double x){return __builtin_cos(x);}
+inline float sinf(float x){return __builtin_sinf(x);} inline float cosf(float x){return __builtin_cosf(x);}
+inline double round(double x){return __builtin_round(x);} inline double log2(double x){return __builtin_log2(x);}
+inline bool isnan(double x){return x!=x;} inline bool isinf(double x){return __builtin_isinf(x);}
+}

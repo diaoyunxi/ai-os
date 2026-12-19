@@ -3,16 +3,50 @@
 
 /* ==========================================================================
  * AI OS 用户态 ABI（内核与交叉编译出的用户程序共用）
- *   syscall 指令，rax = 调用号，参数按 SysV AMD64：rdi/rsi/rdx/...
- *   （syscall 会破坏 rcx/r11；若使用第 4 个参数须改放 r10），返回值 rax。
+ *   syscall 指令，rax = 调用号，参数按 SysV AMD64：rdi/rsi/rdx/r10/r8...
+ *   （syscall 会破坏 rcx/r11；第 4 个用户参数必须放 r10），返回值 rax。
+ *   内核入口把 r10 转到 C 调用约定的第 5 参数，故最多 4 个 ABI 参数。
  * ========================================================================== */
 #include <stdint.h>
 
-#define AI_SYS_WRITE  0u   /* (fd, const char *buf, uint64_t len) -> 写入字节数 */
-#define AI_SYS_EXIT   1u   /* (status) 不返回；当前实现为停机 */
-#define AI_SYS_SBRK   2u   /* (int64_t inc) -> 旧 break；按页映射用户堆 */
-#define AI_SYS_YIELD  3u   /* 主动让出 CPU */
-#define AI_SYS_GETPID 4u   /* () -> pid */
+#define AI_SYS_WRITE   0u   /* (fd, const char *buf, uint64_t len) -> 写入字节数 */
+#define AI_SYS_EXIT    1u   /* (status) 不返回 */
+#define AI_SYS_SBRK    2u   /* (int64_t inc) -> 旧 break；按页映射用户堆 */
+#define AI_SYS_YIELD   3u   /* 主动让出 CPU */
+#define AI_SYS_GETPID  4u   /* () -> pid */
+#define AI_SYS_OPEN    5u   /* (const char *path, int flags, int mode) -> fd */
+#define AI_SYS_CLOSE   6u   /* (fd) -> 0 */
+#define AI_SYS_READ    7u   /* (fd, void *buf, uint64_t len) -> 实际读字节数 */
+#define AI_SYS_LSEEK   8u   /* (fd, int64_t off, int whence) -> 新偏移 */
+#define AI_SYS_FSTAT   9u   /* (fd, struct ai_user_stat *out) -> 0 */
+#define AI_SYS_CLOCK  10u   /* (clk_id, struct ai_timespec *out) -> 单调纳秒 */
+#define AI_SYS_MMAP   11u   /* (fd, uint64_t off, uint64_t len, int prot) -> 虚拟地址 */
+#define AI_SYS_MUNMAP 12u   /* (uint64_t addr, uint64_t len) -> 0 */
+#define AI_SYS_THREAD 13u   /* (fn, arg, 0) 单核协作式：在当前线程同步执行 */
+#define AI_SYS_XCR0   14u   /* () -> XCR0 位掩码（0 表示 AVX 不可用） */
+
+#define AI_O_RDONLY  0
+#define AI_O_WRONLY  1
+#define AI_O_RDWR    2
+#define AI_O_CREAT   0x40
+
+#define AI_PROT_READ  1
+#define AI_PROT_WRITE 2
+#define AI_PROT_EXEC  4
+
+#define AI_CLOCK_MONOTONIC 1
+#define AI_CLOCK_REALTIME  0
+
+struct ai_user_stat {
+    uint64_t size;
+    uint32_t mode;          /* 1 = 目录，0 = 普通文件 */
+    uint32_t reserved;
+};
+
+struct ai_timespec {
+    uint64_t tv_sec;
+    uint64_t tv_nsec;
+};
 
 static inline uint64_t ai_syscall0(uint64_t n)
 {
@@ -31,4 +65,17 @@ static inline uint64_t ai_syscall3(uint64_t n, uint64_t a, uint64_t b, uint64_t 
     return r;
 }
 
-#endif /* AI_SYSCALL_H */
+/* 第 4 个 ABI 参数走 r10（syscall 指令的 rcx 被破坏） */
+static inline uint64_t ai_syscall4(uint64_t n, uint64_t a, uint64_t b,
+                                   uint64_t c, uint64_t d)
+{
+    uint64_t r;
+    register uint64_t r10 __asm__("r10") = d;
+    __asm__ volatile("syscall"
+                     : "=a"(r)
+                     : "a"(n), "D"(a), "S"(b), "d"(c), "r"(r10)
+                     : "rcx", "r11", "memory");
+    return r;
+}
+
+#endif

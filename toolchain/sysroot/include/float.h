@@ -1,5 +1,8 @@
 #ifndef _AI_FLOAT_H
 #define _AI_FLOAT_H
+#ifdef __cplusplus
+extern "C" {
+#endif
 #define FLT_RADIX      2
 #define FLT_MANT_DIG   24
 #define DBL_MANT_DIG   53
@@ -15,4 +18,7 @@
 #define DBL_MAX        1.7976931348623157e+308
 #define FLT_EPSILON    1.19209290e-7F
 #define DBL_EPSILON    2.2204460492503131e-16
+#ifdef __cplusplus
+}
+#endif
 #endif

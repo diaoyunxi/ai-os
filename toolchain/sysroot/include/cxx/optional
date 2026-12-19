@@ -1,0 +1,27 @@
+#pragma once
+#include <utility>
+#include <new>
+namespace std {
+struct nullopt_t { int x; };
+static constexpr nullopt_t nullopt{0};
+template <class T> class optional {
+    alignas(T) unsigned char buf_[sizeof(T)]; bool has_ = false;
+public:
+    optional() = default;
+    optional(nullopt_t) {}
+    optional(const T &v){ new (buf_) T(v); has_=true; }
+    optional(T &&v){ new (buf_) T(static_cast<T&&>(v)); has_=true; }
+    optional(const optional &o){ if(o.has_){new(buf_) T(*o); has_=true;} }
+    ~optional(){ if(has_) ((T*)buf_)->~T(); }
+    explicit operator bool() const { return has_; }
+    bool has_value() const { return has_; }
+    T &value(){ return *(T*)buf_; }
+    const T &value() const { return *(const T*)buf_; }
+    T &operator*(){ return value(); }
+    const T &operator*() const { return value(); }
+    T *operator->(){ return &value(); }
+    T value_or(T d) const { return has_ ? value() : d; }
+    void reset(){ if(has_){((T*)buf_)->~T();has_=false;} }
+    template<class... A> T &emplace(A&&... a){ reset(); new(buf_) T(static_cast<A&&>(a)...); has_=true; return value(); }
+};
+}

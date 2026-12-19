@@ -1,0 +1,24 @@
+#pragma once
+#include <stdio.h>
+#include <string>
+namespace std {
+/* 只实现 GGUF 加载需要的只读子集，转发到 libc 的 fopen/fread/fseek */
+class ifstream {
+    FILE *f_ = nullptr;
+public:
+    ifstream() = default;
+    explicit ifstream(const char *p){ open(p); }
+    explicit ifstream(const string &p){ open(p.c_str()); }
+    void open(const char *p){ f_ = fopen(p, "rb"); }
+    void open(const string &p){ open(p.c_str()); }
+    bool is_open() const { return f_ != nullptr; }
+    explicit operator bool() const { return is_open(); }
+    void close(){ if(f_)fclose(f_); f_=nullptr; }
+    ~ifstream(){ close(); }
+    ifstream &read(char *p, long n){ if(f_)fread(p,1,(size_t)n,f_); return *this; }
+    long gcount() const { return 0; }
+    void seekg(long off, int w = SEEK_SET){ if(f_)fseek(f_,off,w); }
+    long tellg(){ return f_ ? ftell(f_) : -1; }
+};
+class ofstream { public: explicit ofstream(const char *){} template<class T> ofstream&operator<<(const T&){return *this;} };
+}

@@ -46,6 +46,8 @@ void vm_hw_enable_nxe_wp(void) { }
 int vm_hw_has_1gb_pages(void) { return 1; }
 uint64_t proc_hw_cr2(void) { return 0x100000; }
 void proc_hw_kernel_init(void) { }
+void proc_hw_enable_simd(void) { }
+uint64_t proc_hw_xcr0(void) { return 0; }
 void proc_hw_activate(const struct proc *p)
 { ++n_activate; last_activate_cr3 = p->vm->cr3; last_cr3 = p->vm->cr3; }
 void proc_hw_enter_idle(void) { ++n_idle; last_cr3 = vm_kernel_cr3(); }

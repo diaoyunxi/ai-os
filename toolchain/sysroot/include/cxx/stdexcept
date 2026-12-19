@@ -1,0 +1,11 @@
+#pragma once
+#include <string>
+namespace std {
+class exception { public: virtual ~exception(){} virtual const char *what() const noexcept { return "exception"; } };
+class runtime_error : public exception { string s_; public: explicit runtime_error(const string &s):s_(s){}
+    const char *what() const noexcept override { return s_.c_str(); } };
+class logic_error : public runtime_error { public: explicit logic_error(const string&s):runtime_error(s){} };
+class invalid_argument : public logic_error { public: explicit invalid_argument(const string&s):logic_error(s){} };
+class out_of_range : public logic_error { public: explicit out_of_range(const string&s):logic_error(s){} };
+class bad_alloc : public exception { const char *what() const noexcept override { return "bad_alloc"; } };
+}

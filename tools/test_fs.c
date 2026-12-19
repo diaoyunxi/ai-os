@@ -17,12 +17,15 @@
 
 static const char HELLO[] = "Hello from AI OS filesystem test!\n";
 static const char NEWTEXT[] = "AI OS write test on volume";
+void *pmm_alloc(uint64_t pages) { return calloc(pages, 4096); }
+void pmm_free(void *p, uint64_t pages) { (void)pages; free(p); }
 static int failures, checks;
 
 #define CHECK(c, msg) do { ++checks; if (!(c)) { printf("FAIL: %s\n", msg); ++failures; } \
                            else printf("ok  : %s\n", msg); } while (0)
 
 /* ---- 内核桩 ---- */
+
 int blkdev_hw_init(void) { return 0; }
 void console_puts(const char *s) { fputs(s, stdout); }
 void console_putc(char c) { fputc(c, stdout); }

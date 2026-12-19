@@ -1,0 +1,17 @@
+#pragma once
+#include <vector>
+namespace std {
+template <class T> class unordered_set {
+    vector<T> d_;
+public:
+    size_t size() const { return d_.size(); }
+    bool empty() const { return d_.empty(); }
+    void clear(){ d_.clear(); }
+    void insert(const T &v){ for(auto &x:d_)if(x==v)return; d_.push_back(v); }
+    bool contains(const T &v) const { for(auto &x:d_)if(x==v)return true; return false; }
+    size_t count(const T &v) const { return contains(v)?1:0; }
+    auto begin(){return d_.begin();} auto end(){return d_.end();}
+    auto begin()const{return d_.begin();} auto end()const{return d_.end();}
+};
+template <class T> class set : public unordered_set<T> {};
+}
