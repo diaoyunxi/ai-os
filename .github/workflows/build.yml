@@ -116,7 +116,7 @@ jobs:
           d = open(sys.argv[1], 'rb').read(2048 * 512 + 512)
           assert d[510:512] == b'\x55\xaa', 'no protective MBR signature'
           assert d[450] == 0xee, 'protective MBR partition type not GPT'
-          assert d[512:516] == b'EFI PART', 'GPT header missing'
+          assert d[512:520] == b'EFI PART', 'GPT header missing'
           esp = 2048 * 512
           assert d[esp + 11:esp + 13] == b'\x00\x02', 'ESP sector size != 512'
           assert d[esp + 82:esp + 90] == b'FAT32   ', 'ESP is not FAT32'
