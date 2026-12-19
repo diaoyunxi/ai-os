@@ -204,12 +204,14 @@ jobs:
             echo "==> real boot pass (with injected boot entry)"
             timeout 45s qemu-system-x86_64 "${QARGS[@]}" \
               -serial file:build/serial.log \
-              -d int,cpu_reset,guest_errors -D build/qemu_int.log \
+              -d int,cpu_reset,guest_errors,in_asm -D build/qemu_int.log \
               2>build/qemu.err
             QRC=$?
             set -e
             echo "::notice::QEMU rc=$QRC serial=$(wc -c < build/serial.log)B debugcon=$(wc -c < build/debugcon.log)B stderr=$(wc -c < build/qemu.err)B"
             echo "::notice::qemu.err: $(tr '\n' '|' < build/qemu.err)"
+            echo "::notice::asm-tail: $(grep '^0x' build/qemu_int.log | tail -20 | tr '\n' '|')"
+            echo "::notice::asm-exc: $(grep -B30 -m1 'check_exception' build/qemu_int.log | grep -E '^0x|Servicing|v=' | tail -20 | tr '\n' '|')"
             echo "::notice::exceptions: $(grep -E 'check_exception|#GP|#PF|#UD|Triple' build/qemu_int.log | tail -12 | tr '\n' '|')"
             echo "::notice::exc-block: $(grep -A14 -m1 'check_exception' build/qemu_int.log | tr '\n' '|')"
             echo "::notice::exc-before: $(grep -B18 -m1 'check_exception' build/qemu_int.log | tr '\n' '|')"
