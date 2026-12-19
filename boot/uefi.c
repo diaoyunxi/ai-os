@@ -73,15 +73,16 @@ static void efi_print(const CHAR16 *s)
     serial_puts(s);
 }
 
-/* 逐字符直接输出，不构造栈上 UCS-2 缓冲：die() 常在异常路径上调用，
-   栈缓冲 + efi_print 的二次调用在固件环境下可能停摆，导致连状态码都丢掉。 */
+/* 逐字符直接输出，不构造栈上 UCS-2 缓冲、不查静态表：die() 常在异常
+   路径上调用，任何额外的数据依赖都可能让状态码本身都丢掉。 */
 static void efi_print_hex(uint64_t v)
 {
-    static const char digits[] = "0123456789ABCDEF";
     serial_char('0');
     serial_char('x');
-    for (int i = 0; i < 16; ++i)
-        serial_char((uint8_t)digits[(v >> (60 - 4 * i)) & 0xf]);
+    for (int i = 15; i >= 0; --i) {
+        uint8_t n = (uint8_t)((v >> (i * 4)) & 0xf);
+        serial_char(n < 10 ? (uint8_t)('0' + n) : (uint8_t)('A' + n - 10));
+    }
 }
 
 static void efi_halt(void)
@@ -170,6 +171,10 @@ static EFI_STATUS read_kernel(EFI_HANDLE image, void **out, UINTN *out_size)
         if (!EFI_ERROR(s)) { dbg_mark('I'); return EFI_SUCCESS; }
     }
     dbg_mark('3');
+    efi_print_hex(s);       /* LocateDevicePath 返回码 */
+    dbg_mark('L');
+    efi_print_hex((uint64_t)(uintptr_t)g_bs->locate_device_path);
+    dbg_mark('M');
 
     /* 路径 3：枚举所有 SimpleFileSystem 卷，逐个找含内核文件的那个 */
     UINTN count = 0;
@@ -191,6 +196,8 @@ static EFI_STATUS read_kernel(EFI_HANDLE image, void **out, UINTN *out_size)
         return last;
     }
     dbg_mark('4');
+    efi_print_hex(s);       /* LocateHandleBuffer 返回码 */
+    dbg_mark('N');
     return s ? s : EFI_NOT_FOUND;
 }
 
