@@ -205,7 +205,7 @@ jobs:
             echo "==> real boot pass (with injected boot entry)"
             timeout 45s qemu-system-x86_64 "${QARGS[@]}" \
               -serial file:build/serial.log \
-              -d int,cpu_reset,guest_errors -D build/qemu_int.log \
+              -d int,cpu_reset,guest_errors,in_asm -D build/qemu_int.log \
               2>build/qemu.err
             QRC=$?
             set -e
@@ -215,6 +215,7 @@ jobs:
             echo "::notice::exc-block: $(grep -A14 -m1 'check_exception' build/qemu_int.log | tr '\n' '|')"
             echo "::notice::exc-tail: $(tail -c 2600 build/qemu_int.log | cat -v | tr '\n' '|')"
             python3 tools/ci_last_pf.py build/qemu_int.log
+            python3 tools/ci_gp_context.py build/qemu_int.log
             echo "::notice::probe lines: $(grep -aiE 'gguf|ggml|scalar|upstream|infer|token|pid=3|exit\(|malloc|open|read' build/debugcon.log build/serial.log | tail -40 | tr '\n' '|')"
             echo "::notice::intsize: $(wc -c < build/qemu_int.log)B intr=$(grep -c 'check_exception\|v=' build/qemu_int.log)"
             echo "::notice::debugcon-full: $(cat -v build/debugcon.log | tr '\n' '|')"
