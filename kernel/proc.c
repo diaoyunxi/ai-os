@@ -25,6 +25,9 @@ static void sname(char *d, const char *s, uint32_t cap)
 
 void proc_init(const struct ai_boot_info *bi)
 {
+    /* vm_init 立刻就要 pmm_alloc 四级页表，必须先从 UEFI 内存映射建好位图。
+       net_init 后面还会调一次 pmm_init，由 initialized 守卫跳过，避免位图被清。 */
+    pmm_init(bi);
     vm_init(bi);
     proc_hw_enable_simd();
     proc_hw_kernel_init();

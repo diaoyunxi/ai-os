@@ -40,6 +40,9 @@ void *pmm_alloc(uint64_t pages)
 void pmm_free(void *p, uint64_t pages)
 { if (p) munmap(p, pages * 4096); }
 uint64_t pmm_free_count(void) { return 100000; }
+/* proc_init 会在 vm_init 前调 pmm_init 建位图；host 测试的页分配器是
+   mmap 桩，无需从 UEFI 映射建位图，这里给空实现即可。 */
+void pmm_init(const struct ai_boot_info *bi) { (void)bi; }
 
 void vm_hw_write_cr3(uint64_t cr3) { last_cr3 = cr3; }
 void vm_hw_enable_nxe_wp(void) { }
