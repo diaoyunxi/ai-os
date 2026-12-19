@@ -213,6 +213,7 @@ jobs:
             echo "::notice::exceptions: $(grep -E 'check_exception|#GP|#PF|#UD|Triple' build/qemu_int.log | tail -12 | tr '\n' '|')"
             echo "::notice::exc-block: $(grep -A14 -m1 'check_exception' build/qemu_int.log | tr '\n' '|')"
             echo "::notice::exc-tail: $(tail -c 2600 build/qemu_int.log | cat -v | tr '\n' '|')"
+            echo "::notice::probe lines: $(grep -aiE 'gguf|infer|token|pid=3|exit\(|malloc|open|read' build/debugcon.log build/serial.log | tail -40 | tr '\n' '|')"
             echo "::notice::intsize: $(wc -c < build/qemu_int.log)B intr=$(grep -c 'check_exception\|v=' build/qemu_int.log)"
             echo "::notice::debugcon-full: $(cat -v build/debugcon.log | tr '\n' '|')"
             echo "::notice::serial-full: $(head -c 5000 build/serial.log | tr '\n' '|')"
@@ -257,7 +258,7 @@ jobs:
           check "killed by exception vector 14"
           check "fault_addr=0x0000000000100000"
           if (( pass < total )); then
-            echo "::warning::some serial markers missing ($pass/$total): ${missing:-none} | debugcon tail: $(tail -c 600 build/debugcon.log | cat -v | tr '\n' '|')"
+            echo "::warning::some serial markers missing ($pass/$total): ${missing:-none} | debugcon tail: $(grep -av 'CCMP frame' build/debugcon.log | tail -c 900 | cat -v | tr '\n' '|')"
           else
             echo "::notice::all $total serial markers present"
           fi
