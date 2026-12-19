@@ -35,17 +35,33 @@ static void ai_memset(void *dst, int c, UINTN n)
     for (UINTN i = 0; i < n; ++i) d[i] = (uint8_t)c;
 }
 
+static inline uint8_t io_in8(uint16_t port)
+{
+    uint8_t v;
+    __asm__ volatile("inb %w1, %b0" : "=a"(v) : "d"(port));
+    return v;
+}
+
 /* OVMF 的 ConOut 在无显示设备的 CI 环境里看不到，DEBUG 又走另一条通道；
    引导程序把同一份进度镜像到 0x3f8 串口，便于 QEMU 端到端验收。
-   固件已初始化串口线路，这里只需写发送保持寄存器。 */
+   固件刚打印完 BdsDxe 日志时 16550 FIFO 可能仍是满的，直接写 THR 会丢字符，
+   所以每次先轮询 LSR 的 THRE(bit5) 再写。0x402 是 QEMU isa-debugcon 独立通道。
+   dbg_mark() 只发一个 ASCII，用于定位「固件是否真的调用了入口」。 */
+static void serial_char(uint8_t c)
+{
+    uint32_t spin = 0;
+    while (!(io_in8(0x3fd) & 0x20) && ++spin < 1000000)
+        __asm__ volatile("pause");
+    __asm__ volatile("outb %b0, %w1" : : "a"(c), "d"((uint16_t)0x3f8) : "memory");
+    __asm__ volatile("outb %b0, %w1" : : "a"(c), "Nd"((uint16_t)0x402) : "memory");
+}
+
+static void dbg_mark(uint8_t c) { serial_char(c); serial_char('\r'); serial_char('\n'); }
+
 static void serial_puts(const CHAR16 *s)
 {
-    for (UINTN i = 0; s[i]; ++i) {
-        uint8_t c = (uint8_t)(s[i] > 0x7f ? '?' : s[i]);
-        /* 0x3f8 = 串口；0x402 = QEMU isa-debugcon（与固件串口驱动无关的独立通道） */
-        __asm__ volatile("outb %b0, %w1" : : "a"(c), "Nd"((uint16_t)0x3f8) : "memory");
-        __asm__ volatile("outb %b0, %w1" : : "a"(c), "Nd"((uint16_t)0x402) : "memory");
-    }
+    for (UINTN i = 0; s[i]; ++i)
+        serial_char((uint8_t)(s[i] > 0x7f ? '?' : s[i]));
 }
 
 static void efi_print(const CHAR16 *s)
@@ -340,20 +356,27 @@ static EFI_STATUS exit_boot(EFI_HANDLE image, struct ai_boot_info *bi)
 
 EFI_STATUS EFIAPI efi_main(EFI_HANDLE image, struct efi_system_table *st)
 {
+    /* 入口第一探针：不依赖任何全局变量/重定位/固件协议。
+       A 出现 => 固件确实调用了 PE 入口；A 不出现 => 卡在 StartImage 之前。 */
+    dbg_mark('A');
     g_st = st;
-    if (!st || !st->boot_services) return EFI_LOAD_ERROR;
+    if (!st || !st->boot_services) { dbg_mark('X'); return EFI_LOAD_ERROR; }
     g_bs = st->boot_services;
+    dbg_mark('B');                  /* SystemTable / BootServices 有效 */
 
     efi_print(L"AI OS | UEFI bootloader (x86_64-ai-none-msabi)\r\n");
+    dbg_mark('C');                  /* efi_print 与 .data 重定位均正常 */
 
     void *kernel = NULL;
     UINTN kernel_size = 0;
     EFI_STATUS s = read_kernel(image, &kernel, &kernel_size);
     if (EFI_ERROR(s)) die(L"cannot read AIKERNEL.ELF", s);
+    dbg_mark('D');                  /* 从 ESP 读到 AIKERNEL.ELF */
 
     uint64_t entry = 0, klo = 0, khi = 0;
     s = load_elf(kernel, kernel_size, &entry, &klo, &khi);
     if (EFI_ERROR(s)) die(L"cannot load ELF64 kernel", s);
+    dbg_mark('E');                  /* ELF 段已装载 */
 
     struct ai_boot_info *bi = NULL;
     s = g_bs->allocate_pool(EfiLoaderData, sizeof(*bi), (void **)&bi);
@@ -375,6 +398,7 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE image, struct efi_system_table *st)
     efi_print(L"AI OS | kernel @ ");
     efi_print_hex(entry);
     efi_print(L", leaving UEFI...\r\n");
+    dbg_mark('F');                  /* 即将 ExitBootServices */
 
     s = exit_boot(image, bi);
     if (EFI_ERROR(s)) {
