@@ -193,8 +193,8 @@ jobs:
             timeout 20s qemu-system-x86_64 "${QARGS[@]}" \
               -serial file:build/warmup.log 2>build/warmup.err || true
             PYTHONPATH=build/pydeps python3 tools/inject_boot_entry.py \
-              build/OVMF_VARS.fd >> build/vars.txt 2>> build/vars.err || true
-            echo "::notice::inject: $(grep -E 'patched|wrote|BootOrder|ERROR' build/vars.txt | tr '\n' '|')"
+              build/OVMF_VARS.fd "$IMG" >> build/vars.txt 2>> build/vars.err || true
+            echo "::notice::inject: $(grep -E 'created|ESP HD|wrote|BootOrder|ERROR' build/vars.txt | tr '\n' '|')"
             echo "::notice::injecterr: $(grep -A12 'Traceback\|Error\|ERROR' build/vars.err | tr '\n' '|')"
             echo "==> real boot pass (with injected boot entry)"
             timeout 90s qemu-system-x86_64 "${QARGS[@]}" \
