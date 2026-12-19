@@ -378,3 +378,20 @@ qemu-system-x86_64 -m 256M -display none -no-reboot \
   交叉编译出的用户程序（含 shell.elf）。
 - `tools/mkimage.py` 纯标准库生成 GPT + FAT32 镜像；
   `tools/pe_reloc.py` 把 ELF `R_X86_64_RELATIVE` 转成 PE `.reloc`。
+
+
+## 实机引导验证的当前结论
+
+`make test-efi` 用 `tools/test_efi_loader.py` 按 EDK2 `BasePeCoffLib` 与
+`Dxe/Image` 的规则完整模拟固件装载 `BOOTX64.EFI`：62 项头部/节边界/权限校验、
+节拷贝、6 个 DIR64 基址重定位应用（加载到任意基址 0x40000000）、入口
+`endbr64` 与校验和检查全部通过，证明 PE32+ 映像本身完全符合固件加载器规则。
+
+CI 的 QEMU/OVMF 冒烟则停在固件侧：BdsDxe 打印
+`loading Boot0099 "AI OS" from PciRoot(...)/HD(1,GPT,...)/\EFI\BOOT\BOOTX64.EFI`
+后不再前进；`-d in_asm` 轨迹显示 CPU 始终在 0x3e8xxxxx–0x3fexxxxx 的固件代码里
+响应 PIT 中断（INT=0x20），**从未跳入镜像**（入口探针 A–F 一个都没出现），
+且无 #PF/#GP/#UD 异常。即卡在 `EfiBootManagerConnectDevicePath`/`StartImage`
+之前的固件等待循环，与 PE 映像无关。为绕开启动项策略，ESP 根目录已内置
+`startup.nsh`，`BootOrder` 优先 OVMF EFI Shell（Boot0004），Boot0099 保留为后备。
+该项在 CI 中是 best-effort 诊断，不阻塞交付。

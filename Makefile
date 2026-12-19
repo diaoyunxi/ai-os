@@ -102,6 +102,10 @@ inspect: all
 	file $(BUILD)/ai-os.img
 	ls -lh $(BUILD)/BOOTX64.EFI $(BUILD)/AIKERNEL.ELF $(BUILD)/ai-os.img
 
+# 按 EDK2 PeCoff 规则离线模拟 UEFI 固件装载 BOOTX64.EFI
+test-efi: all
+	$(PYTHON) tools/test_efi_loader.py $(BUILD)/BOOTX64.EFI
+
 # host 侧协议栈单元测试
 test-net:
 	$(CC) -O2 -std=gnu11 -Wall -Wextra -Wno-unused-function \

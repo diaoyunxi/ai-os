@@ -55,6 +55,7 @@ jobs:
           make test-proc
           make test-usercall
           make test-gguf
+          make test-efi
 
       - name: Build model volume (real GGUF on a second FAT32 disk)
         run: |
@@ -197,9 +198,9 @@ jobs:
             echo "::notice::inject: $(grep -E 'created|ESP HD|wrote|BootOrder|ERROR' build/vars.txt | tr '\n' '|')"
             echo "::notice::injecterr: $(grep -A12 'Traceback\|Error\|ERROR' build/vars.err | tr '\n' '|')"
             echo "==> real boot pass (with injected boot entry)"
-            timeout 12s qemu-system-x86_64 "${QARGS[@]}" \
+            timeout 45s qemu-system-x86_64 "${QARGS[@]}" \
               -serial file:build/serial.log \
-              -d int,cpu_reset,guest_errors,in_asm -D build/qemu_int.log \
+              -d int,cpu_reset,guest_errors -D build/qemu_int.log \
               2>build/qemu.err
             QRC=$?
             set -e
@@ -207,8 +208,6 @@ jobs:
             echo "::notice::qemu.err: $(tr '\n' '|' < build/qemu.err)"
             echo "::notice::exceptions: $(grep -E 'check_exception|#GP|#PF|#UD|Triple' build/qemu_int.log | tail -12 | tr '\n' '|')"
             echo "::notice::intsize: $(wc -c < build/qemu_int.log)B intr=$(grep -c 'check_exception\|v=' build/qemu_int.log)"
-            echo "::notice::asm-code: $(grep '^0x' build/qemu_int.log | tail -28 | tr '\n' '|')"
-            echo "::notice::asm-tail: $(tail -c 700 build/qemu_int.log | tr '\n' '|')"
             echo "::notice::debugcon: $(tr '\n' '|' < build/debugcon.log)"
             echo "::notice::serial: $(head -c 1800 build/serial.log | tr '\n' '|')"
             echo "::notice::warmup: $(grep -iE 'BdsDxe|Unsupported|Not Found|AI OS' build/warmup.log | tail -8 | tr '\n' '|')"
