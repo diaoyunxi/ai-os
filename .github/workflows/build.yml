@@ -140,7 +140,8 @@ jobs:
               -m 256M -smp 1 -display none -no-reboot \
               -drive if=pflash,format=raw,unit=0,readonly=on,file="$CODE" \
               -drive if=pflash,format=raw,unit=1,file=build/OVMF_VARS.fd \
-              -drive format=raw,file="$IMG" \
+              -drive if=none,id=aios,format=raw,file="$IMG" \
+              -usb -device usb-storage,drive=aios,bootindex=1 \
               -netdev user,id=n0 -device rtl8139,netdev=n0 \
               -serial file:build/serial.log \
               -debugcon file:build/debugcon.log -global isa-debugcon.iobase=0x402 \
