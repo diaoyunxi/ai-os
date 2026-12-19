@@ -195,7 +195,7 @@ jobs:
             PYTHONPATH=build/pydeps python3 tools/inject_boot_entry.py \
               build/OVMF_VARS.fd >> build/vars.txt 2>> build/vars.err || true
             echo "::notice::inject: $(grep -E 'patched|wrote|BootOrder|ERROR' build/vars.txt | tr '\n' '|')"
-            echo "::notice::injecterr: $(grep -A5 'Traceback\|ERROR' build/vars.err | tr '\n' '|')"
+            echo "::notice::injecterr: $(grep -A12 'Traceback\|Error\|ERROR' build/vars.err | tr '\n' '|')"
             echo "==> real boot pass (with injected boot entry)"
             timeout 90s qemu-system-x86_64 "${QARGS[@]}" \
               -serial file:build/serial.log 2>build/qemu.err

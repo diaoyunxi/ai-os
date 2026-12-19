@@ -65,12 +65,9 @@ def main(path):
     fp.set_filepath(FILEPATH)
     dp.append(fp)
 
-    opt = 'Boot0099'
-    manual = vl.get(opt)
-    if manual is None:
-        manual = vl.create(opt)
-    manual.set_boot_entry(bootentry.LOAD_OPTION_ACTIVE, 'AI OS', dp)
-    print('created %s: title="AI OS" devpath=%s (source %s)' % (opt, dp, name))
+    # EfiVarList.set_boot_entry 内部会把 title 转成 UCS-16 字符串
+    vl.set_boot_entry(0x99, 'AI OS', dp)
+    print('created Boot0099: title="AI OS" devpath=%s (source %s)' % (dp, name))
 
     order = vl.get('BootOrder')
     if order is None:
