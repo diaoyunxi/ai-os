@@ -134,13 +134,25 @@ jobs:
           echo "OVMF code=$CODE vars=$VARS"
           if [[ -n "$CODE" && -n "$VARS" && -n "$IMG" ]] && command -v qemu-system-x86_64; then
             cp "$VARS" build/OVMF_VARS.fd
-            timeout 60s qemu-system-x86_64 \
+            : > build/qemu.err; : > build/debugcon.log
+            set +e
+            timeout 90s qemu-system-x86_64 \
               -m 256M -smp 1 -display none -no-reboot \
               -drive if=pflash,format=raw,unit=0,readonly=on,file="$CODE" \
               -drive if=pflash,format=raw,unit=1,file=build/OVMF_VARS.fd \
               -drive format=raw,file="$IMG" \
               -netdev user,id=n0 -device rtl8139,netdev=n0 \
-              -serial file:build/serial.log || echo "::warning::QEMU exited before/after timeout (smoke is best effort)"
+              -serial file:build/serial.log \
+              -debugcon file:build/debugcon.log -global isa-debugcon.iobase=0x402 \
+              2>build/qemu.err
+            QRC=$?
+            set -e
+            echo "::notice::QEMU rc=$QRC serial=$(wc -c < build/serial.log)B debugcon=$(wc -c < build/debugcon.log)B stderr=$(wc -c < build/qemu.err)B"
+            while IFS= read -r line; do echo "::notice::qemu.err: $line"; done < <(head -6 build/qemu.err)
+            while IFS= read -r line; do echo "::notice::debugcon: $line"; done < <(head -6 build/debugcon.log)
+            if (( QRC != 124 )); then
+              echo "::warning::QEMU exited with rc=$QRC before timeout (no-reboot or firmware exit)"
+            fi
           else
             echo "::warning::QEMU or OVMF unavailable, serial smoke skipped"
           fi
@@ -175,6 +187,17 @@ jobs:
           if (( pass < total )); then
             echo "::warning::some serial markers missing; firmware/hardware smoke is best effort (see serial.log)"
           fi
+
+      - name: Upload smoke diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ai-smoke-diagnostics-${{ github.sha }}
+          if-no-files-found: warn
+          path: |
+            build/serial.log
+            build/qemu.err
+            build/debugcon.log
 
   # 主 CI 的「交叉编译到 AI OS」确定性验证：真实编译 C/C++ 与 shell 到
   # AI OS 用户态 ELF（自有 sysroot / linker script / 目标 ABI），秒级完成。
