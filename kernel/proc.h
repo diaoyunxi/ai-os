@@ -74,5 +74,6 @@ uint64_t proc_hw_cr2(void);
 uint64_t proc_hw_xcr0(void);
 void     proc_hw_enable_simd(void);       /* 返回 XCR0；0 表示 OS 未启用 AVX 状态 */
 void     proc_hw_idle_wait(void);
+void     proc_hw_idle_wait_from_syscall(void);
 
 #endif

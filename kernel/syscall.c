@@ -54,11 +54,9 @@ uint64_t ai_syscall_handler(uint64_t num, uint64_t a1, uint64_t a2,
         struct proc *pe = proc_current();
         if (pe) usercall_on_exit(pe->pid);
         proc_exit_current((int)a1);
-        proc_hw_idle_wait();
+        proc_hw_idle_wait_from_syscall();     /* 开中断等 IRQ0 调度切走，不再返回 */
         return 0;
     }
-        proc_hw_idle_wait();     /* 开中断等 IRQ0 调度切走，不再返回 */
-        return 0;
     case AI_SYS_SBRK:
         return proc_sys_sbrk((int64_t)a1);
     case AI_SYS_YIELD:

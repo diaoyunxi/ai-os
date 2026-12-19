@@ -429,3 +429,13 @@ CI 的 QEMU/OVMF 冒烟则停在固件侧：BdsDxe 打印
   内核 `fs_stat("1:/TINY.GGUF")` 找不到文件，开机自动推理探针静默跳过。
   `make test-lfn` 用真实内核 FS 驱动验证长名的 stat/list/read。
 - 清理内核日志里重复的 `0x` 前缀，`fault_addr` 等诊断信息不再出现 `0x0x...`。
+
+### syscall 退出路径的 GS 平衡
+
+`ai_syscall_entry` 用 `swapgs` 取内核 per-CPU 栈指针，正常返回由
+`sysretq` 前的 `swapgs` 复原。但 `EXIT`/`YIELD` 会直接停机，由 IRQ0 的
+调度器 `iretq` 到另一个用户进程，入口收尾永远不执行，GS 会滞留在内核态；
+下一个进程再执行 syscall 时 `swapgs` 反而把 GS.base 换成用户值，
+`movq %gs:8, %rsp` 得到 0，随后的 push 触发 #PF → #DF → Triple fault。
+`proc_hw_idle_wait_from_syscall()` 在不返回的路径上先自行 `swapgs` 复原；
+`make test-gs` 做源码级回归，`proc_kill` 等内核上下文仍用原停机函数。

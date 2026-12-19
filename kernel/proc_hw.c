@@ -145,3 +145,16 @@ void proc_hw_idle_wait(void)
     __asm__ volatile("sti");
     for (;;) __asm__ volatile("hlt");
 }
+
+void proc_hw_idle_wait_from_syscall(void)
+{
+    /* ai_syscall_entry 进入时 swapgs，正常路径由 sysretq 前的 swapgs 复原。
+       但 EXIT/YIELD 会在这里停机，由 IRQ0 的 sched_frame 直接 iretq 到另一个
+       用户进程，ai_syscall_entry 的收尾永远不执行 —— GS 会一直停在内核态。
+       下一个进程再执行 syscall 时 swapgs 反而把 GS.base 换成用户值，
+       `%gs:8` 读到 0 导致内核栈指针为 0、push 触发 #PF->#DF->Triple fault。
+       所以不返回的路径必须自己把 GS 换回去。 */
+    __asm__ volatile("swapgs");
+    __asm__ volatile("sti");
+    for (;;) __asm__ volatile("hlt");
+}

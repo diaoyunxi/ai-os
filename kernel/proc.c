@@ -294,7 +294,7 @@ uint64_t proc_sys_sbrk(int64_t inc)
     return old;
 }
 
-void proc_yield(void) { proc_hw_idle_wait(); }
+void proc_yield(void) { proc_hw_idle_wait_from_syscall(); }
 
 /* ---------------- CLI ---------------- */
 static const char *state_name(int s)
