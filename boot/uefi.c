@@ -407,11 +407,14 @@ static void collect_boot_media(EFI_HANDLE image, struct ai_boot_info *bi)
     s = g_bs->handle_protocol(image, &g_efi_loaded_image_protocol_guid, (void **)&li);
     if (EFI_ERROR(s) || !li || !li->device_handle) return;
     EFI_HANDLE dev = li->device_handle;
+    dbg_mark('0');
 
     s = g_bs->handle_protocol(dev, &g_efi_block_io_protocol_guid, (void **)&bio);
     const struct efi_block_io_media *m = (!EFI_ERROR(s) && bio) ? bio->media : NULL;
+    dbg_mark('1');
 
     s = g_bs->handle_protocol(dev, &g_efi_device_path_protocol_guid, (void **)&dp);
+    dbg_mark('2');
     if (!EFI_ERROR(s) && dp) {
         const uint8_t *p = (const uint8_t *)dp;
         uint32_t total = 0;
@@ -448,6 +451,7 @@ static void collect_boot_media(EFI_HANDLE image, struct ai_boot_info *bi)
             }
         }
     }
+    dbg_mark('3');
 
     if (m) {
         bi->boot_media_blocks = m->last_block + 1;
@@ -473,12 +477,16 @@ static void collect_boot_media(EFI_HANDLE image, struct ai_boot_info *bi)
         bi->boot_media_kind = AI_BOOT_MEDIA_UNKNOWN;
 
     bi->persist_magic = AI_BOOT_PERSIST_MAGIC;
+    dbg_mark('4');
 
     efi_print(L"AI OS | boot media=");
+    dbg_mark('5');
     static const CHAR16 *const kinds[] = {
         L"unknown", L"fixed/img", L"removable", L"ISO/CD", L"RAM"
     };
+    dbg_mark('6');
     efi_print((CHAR16 *)kinds[bi->boot_media_kind > 4 ? 0 : bi->boot_media_kind]);
+    dbg_mark('7');
     if (bi->boot_has_dp && bi->boot_part_start) {
         efi_print(L" part_start=");
         /* 十进制打印分区起始 LBA */

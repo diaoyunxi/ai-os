@@ -211,6 +211,7 @@ jobs:
             echo "::notice::QEMU rc=$QRC serial=$(wc -c < build/serial.log)B debugcon=$(wc -c < build/debugcon.log)B stderr=$(wc -c < build/qemu.err)B"
             echo "::notice::qemu.err: $(tr '\n' '|' < build/qemu.err)"
             echo "::notice::exceptions: $(grep -E 'check_exception|#GP|#PF|#UD|Triple' build/qemu_int.log | tail -12 | tr '\n' '|')"
+            echo "::notice::exc-block: $(grep -A14 -m1 'check_exception' build/qemu_int.log | tr '\n' '|')"
             echo "::notice::intsize: $(wc -c < build/qemu_int.log)B intr=$(grep -c 'check_exception\|v=' build/qemu_int.log)"
             echo "::notice::debugcon-full: $(cat -v build/debugcon.log | tr '\n' '|')"
             echo "::notice::serial-full: $(head -c 5000 build/serial.log | tr '\n' '|')"
