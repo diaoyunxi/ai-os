@@ -63,9 +63,17 @@ jobs:
 
       - name: Build model volume (real GGUF on a second FAT32 disk)
         run: |
-          tools/ci-cross-check.sh >/dev/null
-          python3 tools/test_isa_baseline.py --allow-sse build/user/*.elf
-          python3 tools/mkimage.py build/model.img --size 64 \
+          if ! tools/ci-cross-check.sh > /tmp/cross.log 2>&1; then
+            echo "::error::ci-cross-check.sh failed"
+            tail -20 /tmp/cross.log | while IFS= read -r l; do echo "::error::cross: $l"; done
+            exit 1
+          fi
+          if ! python3 tools/test_isa_baseline.py --allow-sse build/user/*.elf > /tmp/isa.log 2>&1; then
+            echo "::error::test_isa_baseline.py failed"
+            tail -20 /tmp/isa.log | while IFS= read -r l; do echo "::error::isa: $l"; done
+            exit 1
+          fi
+          if ! python3 tools/mkimage.py build/model.img --size 64 \
             --file /TINY.GGUF build/tiny.gguf \
             --file /GGUF_INF.ELF build/user/gguf_infer.elf \
             --file /TINY_Q6.GGUF build/tiny_q6.gguf \
@@ -75,7 +83,11 @@ jobs:
             --file /TINY_LLA.GGUF build/tiny_llama_a.gguf \
             --file /TINY_LLB.GGUF build/tiny_llama_b.gguf \
             --file /BPE_TOK.GGUF build/bpe_tok.gguf \
-            --file /Q4_LLAMA.GGUF build/tiny_llama_q4.gguf
+            --file /Q4_LLAMA.GGUF build/tiny_llama_q4.gguf > /tmp/mkimage.log 2>&1; then
+            echo "::error::mkimage.py failed"
+            tail -20 /tmp/mkimage.log | while IFS= read -r l; do echo "::error::mkimage: $l"; done
+            exit 1
+          fi
           sgdisk -v build/model.img | tail -2
           fsck.fat -n build/model.img 2>/dev/null || true
           python3 - <<'PY'
