@@ -306,7 +306,16 @@ int proc_on_exception(uint64_t vector, uint64_t frame_rsp)
     console_puts(" killed by exception vector "); console_put_u64(vector);
     console_puts(" rip="); console_put_hex(f->rip);
     if (vector == 14) {
-        console_puts(" fault_addr="); console_put_hex(proc_hw_cr2());
+        uint64_t fa = proc_hw_cr2();
+        console_puts(" fault_addr="); console_put_hex(fa);
+        if (g_cur && g_cur->vm) {
+            uint64_t pa = 0; uint32_t fl = 0;
+            int r = vm_lookup(g_cur->vm, fa & ~0xfffULL, &pa, &fl);
+            console_puts(" pte_lookup="); console_put_u64((uint64_t)(int64_t)r);
+            console_puts(" pa="); console_put_hex(pa);
+            console_puts(" flags="); console_put_hex(fl);
+            console_puts(" brk="); console_put_hex(g_cur->brk);
+        }
     }
     console_puts(" (fault stayed inside its address space)\n");
     proc_exit_current(128 + (int)vector);
@@ -355,6 +364,13 @@ uint64_t proc_sys_sbrk(int64_t inc)
 #endif
     }
     p->brk = end;
+#if !defined(AI_PROC_HOST_TEST)
+    /* 展开 2MiB 大页时 PD 项由 PTE_PS 改成 PT 指针，paging-structure cache
+       里可能还留着旧的大页映射；单个 invlpg 未必能清干净。sbrk 不频繁，
+       直接重载进程 cr3 做一次全量刷新最稳（内核直接映射在每个用户 cr3
+       里都有，切换安全）。 */
+    vm_activate(p->vm->cr3);
+#endif
     return old;
 }
 
