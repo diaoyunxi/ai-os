@@ -476,8 +476,6 @@ void cli_init(const struct ai_boot_info *bi)
     }
     /* 每次启动自动做一次真实 ring3 隔离自检（串口可验证） */
     cli_print("proc: boot isolation selftest starting\n");
-    __asm__ volatile("cli" ::: "memory");
     proc_isolation_selftest();
-    __asm__ volatile("sti" ::: "memory");
     shell_init();
 }

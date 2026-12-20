@@ -155,31 +155,18 @@ static void autorun_gguf_probe(void)
 {
     static uint8_t elf[262144];
     uint32_t size = 0; int isdir = 0, got = 0;
-    console_puts("autorun: enter\n");
     if (fs_stat("1:/GGUF_INF.ELF", &size, &isdir) || isdir || !size) {
         console_puts("autorun: stat GGUF_INF.ELF failed\n"); return;
     }
-    console_puts("autorun: stat GGUF_INF.ELF ok size=");
-    console_put_u64(size); console_puts("\n");
     if (size > sizeof(elf)) { console_puts("autorun: elf too large\n"); return; }
     if (fs_stat("1:/TINY.GGUF", &size, &isdir) || isdir || !size) {
         console_puts("autorun: stat TINY.GGUF failed\n"); return;
     }
-    console_puts("autorun: stat TINY.GGUF ok\n");
-    console_puts("autorun: reading GGUF_INF.ELF bytes=");
-    console_put_u64(size); console_puts("\n");
     if (fs_read_file("1:/GGUF_INF.ELF", elf, sizeof(elf), (uint32_t *)&got) || !got) {
         console_puts("autorun: read GGUF_INF.ELF failed\n"); return;
     }
-    console_puts("autorun: elf bytes="); console_put_u64(got); console_puts("\n");
     console_puts("autorun: spawning GGUF inference ring3 probe\n");
-    /* spawn 186 KiB ELF 要分配约 50 个物理页，窗口内 PIT 会多次抢占内核
-       idle 并切到已 READY 的进程，g_idle_frame 被反复改写，autorun 迟迟
-       无法返回（表现为开机探针一行提示都没有、但内核无任何异常）。
-       这一段关中断使其原子完成，随后 sti 让调度器正常运行探针。 */
-    __asm__ volatile("cli" ::: "memory");
     int pid = proc_spawn_elf("gguf_infer", elf, got);
-    __asm__ volatile("sti" ::: "memory");
     if (pid < 0) console_puts("autorun: spawn failed\n");
 }
 
@@ -247,12 +234,9 @@ void kmain(struct ai_boot_info *bi)
     fs_init();
     fs_selftest();
     persist_init(bi);          /* 定位启动分区、回读设置、日志/状态落盘 */
-    console_puts("kmain: entering cli_init\n");
     cli_init(bi);              /* 内含 aish (zsh 风格) shell 初始化 */
-    console_puts("kmain: cli_init returned\n");
     console_puts("AI OS is up. network loop running.\n");
     autorun_gguf_probe();
-    console_puts("kmain: autorun returned, entering main loop\n");
     if (fb_ready()) {
         fb_set_fg(0x0080ff80u);
         fb_puts("网络协议栈 已就绪，系统 已运行。\n");

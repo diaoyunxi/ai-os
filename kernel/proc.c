@@ -14,7 +14,6 @@ static struct proc procs[PROC_MAX];
 static struct proc *g_cur;              /* NULL = 内核 idle */
 static uint64_t     g_idle_frame;      /* idle 栈上的帧槽地址 */
 static struct trap_frame g_idle_saved; /* idle 执行流的私有帧副本 */
-static int          g_idle_switch_logged;
 static int          g_next_pid = 1;
 static int          g_rr;
 
@@ -36,7 +35,6 @@ void proc_init(const struct ai_boot_info *bi)
     memzero(procs, sizeof(procs));
     g_cur = (struct proc *)0;
     g_idle_frame = 0;
-    g_idle_switch_logged = 0;
     g_next_pid = 1;
     g_rr = 0;
     console_puts("proc: ring3 isolation ready, 4-level paging + TSS.RSP0 + NX/WP\n");
@@ -251,29 +249,10 @@ uint64_t sched_frame(uint64_t frame_rsp)
             memcopy((void *)(uintptr_t)g_idle_frame, &g_idle_saved,
                     sizeof(struct trap_frame));
 #endif
-            if (!g_idle_switch_logged) {
-                g_idle_switch_logged = 1;
-                console_puts("sched: returning to kernel idle flow\n");
-            }
             return g_idle_frame;
         }
         return 0;                 /* 本来就在 idle，正常返回本次中断 */
     }
-    /* 临时诊断：限量打印每次上下文切换，定位 idle 流为何不恢复 */
-#ifndef AI_PROC_HOST_TEST
-    {
-        static int swlog;
-        if (swlog < 14) {
-            ++swlog;
-            console_puts("sched: sw cur=");
-            console_put_u64(g_cur ? (uint64_t)g_cur->pid : 0);
-            console_puts(" cs="); console_put_hex(f->cs);
-            console_puts(" next=");
-            console_put_u64(next ? (uint64_t)next->pid : 0);
-            console_puts("\n");
-        }
-    }
-#endif
     if (!g_cur) {
         /* 只在真正离开内核 idle 时记录返回点，并复制帧到私有副本。
            idle 期间的其它中断不改动二者，避免把 kmain 的执行帧改写成
