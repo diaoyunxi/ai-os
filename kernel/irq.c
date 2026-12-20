@@ -51,6 +51,9 @@ uint64_t irq_dispatch(uint64_t vector, uint64_t frame_rsp)
     console_puts("[AI OS] CPU exception vector ");
     console_put_u64(vector);
     console_puts(", halted\n");
+    { extern uint64_t proc_hw_cr2(void);
+      console_puts("kernel fault cr2="); console_put_hex(proc_hw_cr2());
+      console_puts("\n"); }
     for (;;) __asm__ volatile("hlt");
     return 0;
 }
