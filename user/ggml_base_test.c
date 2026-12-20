@@ -96,6 +96,9 @@ int ai_ggml_base_run(char *report, size_t cap)
             printf("base q4[%d]=%02x want=%02x\n", j, q4[j], ai_base_ref_q4[j]);
     }
     REPORT("base quantize_chunk: %zu bytes, byte-diff=%d\n", (size_t)qn, qdiff);
+    /* 实机串口在长 report 汇总输出里偶发字节流失，关键标记独立一次
+       write 输出，与已通过硬断言的 "ggml upstream base: PASS" 同路径。 */
+    printf("base quantize_chunk: %zu bytes, byte-diff=%d\n", (size_t)qn, qdiff);
 
     /* ---- 4) 上游点积算子 ---- */
     void *q8 = malloc(ggml_row_size(GGML_TYPE_Q8_0, AI_BASE_REF_N));

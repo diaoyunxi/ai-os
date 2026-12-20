@@ -100,10 +100,10 @@ void console_serial_write(const char *s, uint64_t n)
 {
     for (uint64_t i = 0; i < n; ++i) {
         uint32_t spin = 0;
-        /* 115200 波特下 QEMU FIFO 偶尔会满；256 次 pause 太短会直接
-           丢字符（开机探针输出变多后曾丢掉一整行标记）。放大到 8192，
-           仍保留上限避免固件无串口时死等。 */
-        while (!(inb(COM1 + 5) & 0x20) && ++spin < 8192)
+        /* 115200 波特下 16 字节 FIFO 排空约 1.4ms；256/8192 次 pause
+           不够时 THRE 未置位就会主动跳过该字节，表现为随机丢一整行标记。
+           放大到 65536 覆盖 FIFO 排空，仍保有上界避免固件无串口时死等。 */
+        while (!(inb(COM1 + 5) & 0x20) && ++spin < 65536)
             __asm__ volatile("pause");
         if (inb(COM1 + 5) & 0x20)
             outb(COM1, (uint8_t)s[i]);
