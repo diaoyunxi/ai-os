@@ -54,10 +54,14 @@ g++ "${CXXFLAGS[@]}" "${TARGET_FLAGS[@]}" "${INC[@]}" \
 build "$OUT/shell.elf" gcc -std=gnu11 \
     "$ROOT/user/shell.c" "$ROOT/user/aish_core.c"
 # ggml 本体量化层（未修改上游源码）交叉编译到同一目标 ABI
-build "$OUT/gguf_infer.elf" gcc -std=gnu11 \
+# ggml 本体量化层 + CPU 后端 vec_dot（未修改上游源码）交叉编译到同一目标 ABI；
+# GGML_CPU_GENERIC 令 arch-fallback.h 选中 27 个纯标量 *_generic 实现
+build "$OUT/gguf_infer.elf" gcc -std=gnu11 -DGGML_CPU_GENERIC \
     "$ROOT/user/gguf_infer.c" "$ROOT/user/infer_core.c" "$ROOT/user/ggml_core.c" \
     "$ROOT/third_party/ggml/src/ggml-quants.c" \
-    "$ROOT/user/ggml_upstream_glue.c" "$ROOT/user/ggml_upstream_test.c"
+    "$ROOT/third_party/ggml/src/ggml-cpu/quants.c" \
+    "$ROOT/user/ggml_upstream_glue.c" "$ROOT/user/ggml_upstream_test.c" \
+    "$ROOT/user/ggml_vecdot_test.c" "$ROOT/user/ggml_vecdot_tables.c"
 
 echo "==> verify ELF64 / x86-64 / ET_EXEC / load base / entry / symbols"
 for f in "$OUT/hello.elf" "$OUT/hello_cpp.elf" "$OUT/mini_std.elf" \

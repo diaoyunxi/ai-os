@@ -153,7 +153,7 @@ static void fb_num(uint64_t v)
    没有该卷/文件时完全跳过，不改变正常启动行为。 */
 static void autorun_gguf_probe(void)
 {
-    static uint8_t elf[262144];
+    static uint8_t elf[524288];  /* 容纳上游量化层 + 27 个 vec_dot 算子的 ELF */
     uint32_t size = 0; int isdir = 0, got = 0;
     if (fs_stat("1:/GGUF_INF.ELF", &size, &isdir) || isdir || !size) {
         console_puts("autorun: stat GGUF_INF.ELF failed\n"); return;

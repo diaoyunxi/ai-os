@@ -4,6 +4,7 @@
 #include "infer_core.h"
 int ai_ggml_scalar_selftest(char *report, size_t cap);
 int ai_ggml_upstream_selftest(char *report, size_t cap);
+int ggml_vecdot_selftest(int verbose);
 int main(void)
 {
     static char report[8192];
@@ -19,6 +20,8 @@ int main(void)
     printf("%s", uprep);
     printf("ggml upstream quants: %s (%d/%d)\n",
            upok == uptot && uptot == 10 ? "PASS" : "FAIL", upok, uptot);
+    /* P5：上游 ggml-cpu 的 27 个量化点积算子在 ring3 实跑 */
+    ggml_vecdot_selftest(0);
     static const char *paths[] = { "1:/TINY.GGUF", "0:/TINY.GGUF", "2:/TINY.GGUF", 0 };
     for (int i = 0; paths[i]; ++i) {
         int t = ai_gguf_run(paths[i], report, sizeof(report));

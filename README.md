@@ -185,9 +185,22 @@ AI OS 目标 ABI，`make test-ggml-upstream` 用 **AI OS 的 libm 子集**在宿
 `ggml upstream quants: PASS (10/10)`，CI 冒烟列为硬标记。
 这证明系统目前的 libc/libm/syscall/ISA 已能承载真实 ggml 代码。
 
+**ggml-cpu 量化点积接入（P5 阶段）**：`third_party/ggml/src/ggml-cpu/quants.c`
+是同 commit 的**未修改**上游 CPU 后端源码；以 `-DGGML_CPU_GENERIC` 令
+`arch-fallback.h` 把 27 个 `*_generic` 实现选中为公开 `ggml_vec_dot_*` 符号，
+走纯基线 x86-64/SSE2 路径（无 AVX/FMA/线程/异常依赖）。两张上游要求的
+`ggml_table_f32_f16` / `ggml_table_f32_f8_e4m3` 查找表由
+`user/ggml_vecdot_tables.c` 按 `ggml_cpu_init()` 等价逻辑用上游内联转换函数
+填充。`make test-ggml-vecdot` 做宿主数值回归：输入块由上游 `quantize_row_*`
+生成（无量化器的 IQ 块用确定性字节模式），期望值由 **另一份**上游代码
+`ggml-quants.c` 的 `dequantize_row_*` 反量化后 double 独立累加，覆盖
+Q4_0/Q8_0/K-quants/IQ/三元/MXFP4/NVFP4/FP8 等 27 个点积算子，相对误差
+~1e-6。同一份源码交叉进 `gguf_infer.elf`，实机打印
+`ggml upstream vec_dot: PASS (27/27)`，CI 冒烟列为硬标记。
+至此 llama.cpp 推理最核心的"量化权重 × 量化激活"整数点积路径已在 ring3 跑通。
+
 **仍未完成**：llama.cpp/ggml-base 其余本体（计算图/后端/GGUF 加载器）编译、
-逐 token 一致验证、主流量化的向量点积算子（ggml-cpu/quants.c 的 vec_dot）、
-tokenizer/KV cache/采样器、mmap 的按需分页（当前是一次性读入物理页）、
+逐 token 一致验证、tokenizer/KV cache/采样器、mmap 的按需分页（当前是一次性读入物理页）、
 多核/真线程/futex、完整 libstdc++ 与异常、任意 GGUF 模型加载
 （仅支持 ai-tiny 架构与 U32/STR KV 类型）。
 

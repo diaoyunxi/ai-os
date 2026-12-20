@@ -39,7 +39,7 @@ USER_CFLAGS   := -O2 -ffreestanding -fno-builtin -fno-pic -fno-pie \
 USER_CXXFLAGS := -std=c++17 -fno-exceptions -fno-rtti -nostdinc++ \
                  -I$(CROSS_SYSROOT)/usr/include/cxx
 
-.PHONY: all clean test-libm test-ggml-scalar test-ggml-upstream inspect cmake-kernel font cross-user test-net test-wifi test-wifi-flow test-fs test-shell test-persist test-proc test-usercall test-gguf
+.PHONY: all clean test-libm test-ggml-scalar test-ggml-upstream inspect cmake-kernel font cross-user test-net test-wifi test-wifi-flow test-fs test-shell test-persist test-proc test-usercall test-gguf test-ggml-vecdot
 
 all: $(BUILD)/ai-os.img
 
@@ -210,6 +210,28 @@ test-ggml-upstream:
 		-o $(BUILD)/test_ggml_upstream
 	$(BUILD)/test_ggml_upstream
 	$(GIT) diff --exit-code -- user/ggml_upstream_ref.h
+
+# ggml-cpu 上游 vec_dot：27 个量化点积算子（未修改上游 quants.c）宿主数值回归
+# 期望值由 ggml-quants.c 的 dequantize_row_* 反量化 + double 独立累加得出
+test-ggml-vecdot:
+	$(CC) -O2 -std=gnu11 -I toolchain/sysroot/include \
+		-c toolchain/sysroot/src/libm.c -o $(BUILD)/libm_vd.o
+	$(CC) -O2 -std=gnu11 -DGGML_CPU_GENERIC -I toolchain/sysroot/include $(UPSTREAM_INC) \
+		-c third_party/ggml/src/ggml-cpu/quants.c -o $(BUILD)/ggml_cpu_quants.o
+	$(CC) -O2 -std=gnu11 -I toolchain/sysroot/include $(UPSTREAM_INC) \
+		-c third_party/ggml/src/ggml-quants.c -o $(BUILD)/ggml_quants_vd.o
+	$(CC) -O2 -std=gnu11 $(UPSTREAM_INC) \
+		-c user/ggml_upstream_glue.c -o $(BUILD)/ggml_glue_vd.o
+	$(CC) -O2 -std=gnu11 -DGGML_CPU_GENERIC $(UPSTREAM_INC) \
+		-c user/ggml_vecdot_test.c -o $(BUILD)/ggml_vecdot_test.o
+	$(CC) -O2 -std=gnu11 $(UPSTREAM_INC) \
+		-c user/ggml_vecdot_tables.c -o $(BUILD)/ggml_vecdot_tables.o
+	$(CC) -O2 -std=gnu11 tools/test_ggml_vecdot_host.c \
+		$(BUILD)/ggml_vecdot_test.o $(BUILD)/ggml_vecdot_tables.o \
+		$(BUILD)/ggml_cpu_quants.o $(BUILD)/ggml_quants_vd.o \
+		$(BUILD)/ggml_glue_vd.o $(BUILD)/libm_vd.o \
+		-o $(BUILD)/test_ggml_vecdot
+	$(BUILD)/test_ggml_vecdot
 
 # ggml 风格标量算子：宿主数值回归（独立 double 参考 + 真实算子源码）
 test-ggml-scalar: test-libm

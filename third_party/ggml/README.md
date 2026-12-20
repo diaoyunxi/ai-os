@@ -9,6 +9,8 @@
   - `src/ggml-quants.c` —— 上游参考量化/反量化实现（Q4_0/Q8_0/Q2_K/Q4_K/Q6_K/IQ4_NL 等）
   - `src/ggml-quants.h`、`src/ggml-common.h`、`src/ggml-impl.h`
   - `src/ggml-cpu/ggml-cpu-impl.h`
+  - `src/ggml-cpu/quants.c` —— 上游 CPU 后端量化点积算子（27 个 `*_generic`）
+  - `src/ggml-cpu/quants.h`、`simd-mappings.h`、`vec.h`、`arch-fallback.h`
   - `include/ggml.h`、`include/ggml-alloc.h`、`include/ggml-backend.h`、
     `include/ggml-cpu.h`、`include/gguf.h`
 
@@ -16,8 +18,10 @@
 
 `ggml-base` 的其余部分（`ggml.c`、`ggml.cpp`、`gguf.cpp` 等）依赖完整
 hosted C++ 运行时（异常、RTTI、chrono/thread/mutex、libstdc++），当前
-AI OS 用户态还没有这些。量化层是纯 C、只需 libc/libm 子集，可以先用
-AI OS 的交叉参数直接编译到目标 ABI。
+AI OS 用户态还没有这些。量化层与 CPU 后端的 `quants.c` 是纯 C、只需
+libc/libm 子集，可以先用 AI OS 的交叉参数直接编译到目标 ABI；
+`-DGGML_CPU_GENERIC` 选中 27 个标量 `*_generic` 点积实现，两张上游
+要求的查找表由 `user/ggml_vecdot_tables.c` 提供。
 
 上游量化层链接需要 4 个来自 `ggml.c` 的符号；`user/ggml_upstream_glue.c`
 由上游客 `type_traits` 表派生出等量元数据与 `ggml_abort` 桩，不改动上游源码。
