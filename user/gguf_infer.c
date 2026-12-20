@@ -27,7 +27,9 @@ int main(void)
     static const char *qpaths[] = { "1:/TINY_Q6.GGUF", "0:/TINY_Q6.GGUF",
                                    "2:/TINY_Q6.GGUF", 0 };
     for (int i = 0; qpaths[i]; ++i) {
-        if (ai_quant_infer_run(qpaths[i], report, sizeof(report)) >= 0) break;
+        int qt = ai_quant_infer_run(qpaths[i], report, sizeof(report));
+        printf("%s", report);
+        if (qt >= 0) break;
     }
     static const char *paths[] = { "1:/TINY.GGUF", "0:/TINY.GGUF", "2:/TINY.GGUF", 0 };
     for (int i = 0; paths[i]; ++i) {

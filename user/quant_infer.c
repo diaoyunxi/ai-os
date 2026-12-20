@@ -74,6 +74,7 @@ int ai_quant_infer_run(const char *path, char *report, size_t cap)
     if (fsz <= 0 || fsz > (long)(1ULL << 31)) { fclose(f); return -3; }
     fseek(f, 0, SEEK_SET);
     uint8_t *buf = (uint8_t *)malloc((size_t)fsz);
+    printf("quant: malloc buf=%p size=%ld\n", (void *)buf, fsz);
     if (!buf) { fclose(f); return -4; }
     size_t got = fread(buf, 1, (size_t)fsz, f);
     fclose(f);
