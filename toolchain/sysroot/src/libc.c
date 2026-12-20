@@ -225,7 +225,9 @@ void *malloc(size_t n)
            超出它的 free 块都不可信。 */
         uint64_t brk = ai_syscall3(AI_SYS_SBRK, 0, 0, 0);
         uint8_t *heap_end = (uint8_t *)(uintptr_t)brk;
-        if (heap_end < g_heap_hi) heap_end = g_heap_hi;
+        /* 绝不能与用户态 g_heap_hi 取大值：它若被越界写放大，等于把污染
+           重新放回上界，坏块又会通过校验。内核 break 是唯一权威。 */
+        g_heap_hi = heap_end;
         if (heap_end < g_heap_lo) { g_heap_lo = 0; g_free = (struct block *)0; }
         for (struct block *f = g_free; f; f = f->next) {
             /* 元数据被覆盖时（例如相邻静态区越界写碰到了 free list），
