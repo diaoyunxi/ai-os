@@ -1,6 +1,7 @@
 /* AI OS 用户态推理探针：从第二块盘的模型卷读 tiny.gguf 并出第一个 token */
 #include <stdio.h>
 #include <string.h>
+#include <unistd.h>
 #include "infer_core.h"
 int ai_ggml_scalar_selftest(char *report, size_t cap);
 int ai_ggml_upstream_selftest(char *report, size_t cap);
