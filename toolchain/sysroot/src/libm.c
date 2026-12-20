@@ -180,3 +180,20 @@ uint16_t ai_float_to_half(float f)
 
 /* ggml 本体 ggml-quants.c 需要的额外 libm 入口 */
 long lroundf(float x) { return (long)(x < 0 ? ceilf(x - 0.5f) : floorf(x + 0.5f)); }
+
+/* ggml-cpu/vec.h 的 inline 激活函数会引用这四个单精度入口。
+   当前未被调用（inline static 未实例化），但补齐声明+实现可让上游头
+   在 freestanding 目标下通过 -Werror=implicit-function-declaration。 */
+float expm1f(float x) { return expf(x) - 1.0f; }
+float fminf(float x, float y) { return (x < y) ? x : y; }
+float fmaxf(float x, float y) { return (x > y) ? x : y; }
+float erff(float x)
+{
+    /* Abramowitz-Stegun 7.1.26，|eps| < 1.5e-7（float 精度足够） */
+    float ax = fabsf(x);
+    float t = 1.0f / (1.0f + 0.3275911f * ax);
+    float y = 1.0f - (((((1.061405429f * t - 1.453152027f) * t)
+                     + 1.421413741f) * t - 0.284496736f) * t
+                     + 0.254829592f) * t * expf(-ax * ax);
+    return x < 0.0f ? -y : y;
+}
