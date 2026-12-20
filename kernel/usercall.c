@@ -220,8 +220,6 @@ int usercall_page_fault(uint64_t addr)
         uint32_t fl = 0;
         if (vm_lookup(p->vm, va, (uint64_t *)0, &fl) == 0 && (fl & VM_U))
             goto done;                   /* 已驻留却仍 #PF：真的权限/写错误 */
-        console_puts("usercall: demand fault "); console_put_hex(va);
-        console_puts("\n");
         uint64_t k0 = (va - m->addr) / VM_PAGE;
         uint64_t left = (m->len - (va - m->addr)) / VM_PAGE;
         uint64_t np = left < FAULT_AROUND ? left : FAULT_AROUND;

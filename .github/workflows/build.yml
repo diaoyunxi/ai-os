@@ -231,7 +231,6 @@ jobs:
             echo "::warning::QEMU or OVMF unavailable, serial smoke skipped"
           fi
           cat build/serial.log build/debugcon.log > build/smoke.log
-          echo "::notice::generic lines: $(grep -aE 'generic|demand fault|demand page|killed|sbrk:|usercall: mmap|halted|kernel fault' build/smoke.log | tail -35 | tr '\n' '|')"
           echo "===== smoke.log (serial $(wc -c < build/serial.log)B + debugcon $(wc -c < build/debugcon.log)B) ====="
           cat build/smoke.log
           total=0; pass=0; missing=""

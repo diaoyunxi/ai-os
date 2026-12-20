@@ -252,7 +252,7 @@ int ai_llama_generic_run(const char *path, int spec, char *report, size_t cap)
             if (err <= tol) ++matched;
             ++nlogits;
         }
-        printf("generic step %d: in=%d -> %d (pos=%d kv_len=%d logit=%+.3f)\n",
+        printf("generic step %d: in=%d -> %d (pos=%d kv_len=%d logit=%.3f)\n",
                nstep, tok, best, nstep, ncache, b.logits[best]);
         if (best != R->seq[nstep]) {
             REPORT("generic: token mismatch step %d: got %d want %d\n",
