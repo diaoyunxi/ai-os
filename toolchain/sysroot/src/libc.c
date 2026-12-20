@@ -190,10 +190,16 @@ static int heap_grow(size_t need)
     uint64_t old = ai_syscall3(AI_SYS_SBRK, (uint64_t)(int64_t)inc, 0, 0);
     if (old == 0 || old == (uint64_t)-1) return -1;
     if (!g_heap_lo) g_heap_lo = (uint8_t *)(uintptr_t)old;
-    g_heap_hi = (uint8_t *)(uintptr_t)(old + inc);
-    struct block *b = (struct block *)(void *)g_heap_lo;
-    if ((uint8_t *)b + BLK_HDR > g_heap_hi) return -1;
-    b->size = (uint64_t)(g_heap_hi - (uint8_t *)b) & ~BLK_USED;
+    /* 新空闲块必须从本次 SBRK 的返回地址开始。此前误用 g_heap_lo（堆起点）
+       作为新块起点，第二次 heap_grow 会把整个堆重新声明为空闲，覆盖所有
+       已分配块的头，后续 malloc 返回已用/越界地址：实机表现为 ring3 进程
+       #PF 在 brk 附近（quant_infer 读 21 KiB GGUF 时首次触发）。 */
+    uint8_t *lo = (uint8_t *)(uintptr_t)old;
+    uint8_t *hi = (uint8_t *)(uintptr_t)(old + inc);
+    g_heap_hi = hi;
+    struct block *b = (struct block *)(void *)lo;
+    if ((uint8_t *)b + BLK_HDR > hi) return -1;
+    b->size = (uint64_t)(hi - (uint8_t *)b) & ~BLK_USED;
     b->next = b->prev = 0;
     coalesce(b);
     return 0;

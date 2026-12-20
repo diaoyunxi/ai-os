@@ -39,7 +39,7 @@ USER_CFLAGS   := -O2 -ffreestanding -fno-builtin -fno-pic -fno-pie \
 USER_CXXFLAGS := -std=c++17 -fno-exceptions -fno-rtti -nostdinc++ \
                  -I$(CROSS_SYSROOT)/usr/include/cxx
 
-.PHONY: all clean test-libm test-ggml-scalar test-ggml-upstream inspect cmake-kernel font cross-user test-net test-wifi test-wifi-flow test-fs test-shell test-persist test-proc test-usercall test-gguf test-ggml-vecdot test-quant-infer
+.PHONY: all clean test-libm test-ggml-scalar test-ggml-upstream inspect cmake-kernel font cross-user test-net test-wifi test-wifi-flow test-fs test-shell test-persist test-proc test-usercall test-gguf test-ggml-vecdot test-heap test-quant-infer
 
 all: $(BUILD)/ai-os.img
 
@@ -210,6 +210,15 @@ test-ggml-upstream:
 		-o $(BUILD)/test_ggml_upstream
 	$(BUILD)/test_ggml_upstream
 	$(GIT) diff --exit-code -- user/ggml_upstream_ref.h
+
+# sysroot libc 堆：宿主压力回归（模拟 SBRK，验证多次 heap_grow 不破坏已用块）
+test-heap:
+	$(CC) -O2 -std=gnu11 -DAI_HOST_SYSCALL_STUB -I toolchain/sysroot/include -I include \
+		-c toolchain/sysroot/src/libc.c -o $(BUILD)/libc_heap.o
+	$(CC) -O2 -std=gnu11 -DAI_HOST_SYSCALL_STUB -I toolchain/sysroot/include -I include tools/test_heap.c \
+		$(BUILD)/libc_heap.o -Wl,--allow-multiple-definition \
+		-o $(BUILD)/test_heap
+	$(BUILD)/test_heap
 
 # P6：上游 Q6_K x Q8_K 点积驱动的完整 GGUF 推理（宿主数值回归）
 # 权重由上游 quantize_row_q6_K_ref 生成，期望 logits 由独立 Python double 参考给出

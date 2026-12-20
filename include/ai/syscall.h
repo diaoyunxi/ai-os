@@ -55,6 +55,11 @@ static inline uint64_t ai_syscall0(uint64_t n)
     return r;
 }
 
+#ifdef AI_HOST_SYSCALL_STUB
+/* 宿主回归：把 syscall 内联汇编替换为可观测的桩（仅测试编译期启用） */
+uint64_t ai_host_syscall3(uint64_t n, uint64_t a, uint64_t b, uint64_t c);
+#define ai_syscall3 ai_host_syscall3
+#else
 static inline uint64_t ai_syscall3(uint64_t n, uint64_t a, uint64_t b, uint64_t c)
 {
     uint64_t r;
@@ -64,6 +69,7 @@ static inline uint64_t ai_syscall3(uint64_t n, uint64_t a, uint64_t b, uint64_t 
                      : "rcx", "r11", "memory");
     return r;
 }
+#endif
 
 /* 第 4 个 ABI 参数走 r10（syscall 指令的 rcx 被破坏） */
 static inline uint64_t ai_syscall4(uint64_t n, uint64_t a, uint64_t b,
