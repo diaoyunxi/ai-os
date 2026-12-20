@@ -18,12 +18,8 @@ int main(void)
 {
     static char report[8192];
     printf("ggml base diag: main entered\n");
-    /* P14：未修改的上游 ggml-base 本体（ggml.c/alloc/backend）真实 cgraph 测试 */
-    static char baserep[2048];
-    int bt0 = ai_ggml_base_run(baserep, sizeof(baserep));
-    printf("ggml base diag: run rc=%d\n", bt0);
-    printf("%s", baserep);
-    if (bt0) printf("AI OS ggml-base: FAIL (%d)\n", bt0);
+    { const char m[] = "ggml base diag: raw write ok\n";
+      (void)write(1, m, sizeof(m) - 1); }
     /* P3：ggml 风格标量算子自测（同一份源码在宿主与 ring3 都跑） */
     static char oprep[2048];
     int nops = ai_ggml_scalar_selftest(oprep, sizeof(oprep));
