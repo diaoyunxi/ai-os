@@ -308,14 +308,6 @@ int proc_on_exception(uint64_t vector, uint64_t frame_rsp)
     if (vector == 14) {
         uint64_t fa = proc_hw_cr2();
         console_puts(" fault_addr="); console_put_hex(fa);
-        if (g_cur && g_cur->vm) {
-            uint64_t pa = 0; uint32_t fl = 0;
-            int r = vm_lookup(g_cur->vm, fa & ~0xfffULL, &pa, &fl);
-            console_puts(" pte_lookup="); console_put_u64((uint64_t)(int64_t)r);
-            console_puts(" pa="); console_put_hex(pa);
-            console_puts(" flags="); console_put_hex(fl);
-            console_puts(" brk="); console_put_hex(g_cur->brk);
-        }
     }
     console_puts(" (fault stayed inside its address space)\n");
     proc_exit_current(128 + (int)vector);
@@ -334,16 +326,10 @@ uint64_t proc_sys_sbrk(int64_t inc)
     struct proc *p = g_cur;
     if (!p) return 0;
     uint64_t old = p->brk;
-    if (inc == 0) {
-        console_puts("sbrk: query="); console_put_hex(old); console_puts("\n");
-        return old;   /* 纯查询 break：不映射、不刷 TLB */
-    }
+    if (inc == 0) return old;   /* 纯查询 break：不映射、不刷 TLB */
     int64_t target = (int64_t)old + inc;
     if (target < (int64_t)p->brk_start) target = (int64_t)p->brk_start;
     uint64_t end = ((uint64_t)target + 0xfff) & ~0xfffULL;
-    console_puts("sbrk: inc="); console_put_u64((uint64_t)inc);
-    console_puts(" old="); console_put_hex(old);
-    console_puts(" end="); console_put_hex(end); console_puts("\n");
     for (uint64_t va = old; va < end; va += VM_PAGE) {
         uint64_t page = va & ~0xfffULL;
         uint32_t f = 0;

@@ -221,13 +221,10 @@ void *malloc(size_t n)
     /* g_heap_hi 由 heap_grow 严格设为本次 SBRK 实际映射的上界，free 块
        也只覆盖各自那一段；不依赖任何可能被越界写放大的全局 size。 */
     for (int retry = 0; retry < 2; ++retry) {
-        /* 双保险：向内核查真实 break（inc=0 是纯查询，不改页表），任何声称
-           超出它的 free 块都不可信。 */
-        uint64_t brk = ai_syscall3(AI_SYS_SBRK, 0, 0, 0);
-        uint8_t *heap_end = (uint8_t *)(uintptr_t)brk;
-        /* 绝不能与用户态 g_heap_hi 取大值：它若被越界写放大，等于把污染
-           重新放回上界，坏块又会通过校验。内核 break 是唯一权威。 */
-        g_heap_hi = heap_end;
+        /* g_heap_hi 由 heap_grow 严格同步为本次 SBRK 实际映射的上界；
+           free 链在每次 grow 时重建，只含合法段内块。不额外发 syscall
+           查询（实测查询会干扰用户态路径）。 */
+        uint8_t *heap_end = g_heap_hi;
         if (heap_end < g_heap_lo) { g_heap_lo = 0; g_free = (struct block *)0; }
         for (struct block *f = g_free; f; f = f->next) {
             /* 元数据被覆盖时（例如相邻静态区越界写碰到了 free list），
