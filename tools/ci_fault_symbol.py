@@ -1,13 +1,20 @@
 #!/usr/bin/env python3
-"""从串口日志抽出 #PF 的 rip，解析为用户态 ELF 里最近的符号（CI 诊断用）。"""
+"""CI 诊断：从串口日志抽出 #PF 的 rip，解析成用户态 ELF 的最近符号，
+并反汇编故障点附近指令。CI 的 artifact 会保留相对路径，故 elf 用 find 定位。"""
+import glob
+import os
 import re
 import subprocess
 import sys
 
 log = sys.argv[1] if len(sys.argv) > 1 else 'build/serial.log'
-elf = sys.argv[2] if len(sys.argv) > 2 else 'build/user/gguf_infer.elf'
+cands = glob.glob('build/**/gguf_infer.elf', recursive=True)
+elf = sys.argv[2] if len(sys.argv) > 2 else (cands[0] if cands else '')
 data = open(log, 'rb').read().decode('utf-8', 'replace')
 m = re.findall(r'rip=0x([0-9a-fA-F]+)', data)
+if not elf or not os.path.exists(elf):
+    print('elf not found: %r' % elf)
+    sys.exit(0)
 if not m:
     print('no fault rip in log')
     sys.exit(0)
@@ -27,3 +34,11 @@ if syms:
     print('rip=0x%x -> %s+0x%x' % (a, name, a - v))
 else:
     print('rip=0x%x -> no symbol' % a)
+near = [s for s in syms if a - s[0] < 0x800]
+if near:
+    print('near: ' + ' '.join('%s@0x%x' % (s[1], s[0]) for s in near[-6:]))
+lo, hi = max(0, a - 24), a + 24
+out = subprocess.check_output(['objdump', '-d', '--start-address=%d' % lo,
+                               '--stop-address=%d' % hi, elf], text=True)
+print('disasm: ' + ' | '.join(l.strip() for l in out.splitlines()
+                              if re.match(r'\s*[0-9a-f]+:', l)))
