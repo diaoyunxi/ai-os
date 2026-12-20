@@ -287,10 +287,24 @@ KV cache）→ Wo → 残差 → RMSNorm → SiLU(Wgate·x)·(Wup·x) → Wdown 
 `make test-llama` 宿主回归 80/80；CI 把 80 个逐步 logits、精确序列、
 RoPE 位置/KV 长度、5 步 EOS 停止升为实机硬断言。
 
+**P10：mmap 按需分页**。此前 `usercall_mmap` 一次性分配全部物理页并读满
+文件；现在只登记 VMA（自带路径副本、文件偏移、权限、页对齐长度），首次
+访问触发 ring3 #PF 后由 `irq_dispatch → proc_try_demand_page →
+usercall_page_fault` 分配一页、`fs_pread` 按偏移回填、`vm_map` 挂页、
+`invlpg` + `vm_activate` 刷 TLB，再原帧 `iretq` 重跑故障指令。
+只有「当前进程 VMA 内且尚未驻留用户页」的缺页会被修复，越界、越权、
+已驻留页上的错误仍走杀进程路径；`munmap`/进程退出只释放真正驻留过的
+用户页（VMA 内未访问的项可能指向内核直接映射 supervisor 页，绝不误回收）。
+`make test-usercall` 35 项覆盖 VMA 登记不分配、缺页回填内容、重复缺页拒绝、
+跨 pid 与越界拒绝、fd 关闭后 VMA 仍可用；`make test-demand-probe` 宿主
+用原生 mmap 验证跨 3 页 + 文件偏移 4096 的比对逻辑；实机探针交叉进
+`gguf_infer.elf`，CI 断言 `AI OS demand paging: PASS` 且至少 3 次
+`usercall: demand page`。物理占用从此只随实际访问过的页增长。
+
 **仍未完成**：llama.cpp/ggml-base 其余本体（计算图/后端/GGUF 加载器）编译、
 任意层数/维度与主流架构（Llama/Qwen 等）的通用 GGUF 模型加载
 （当前仅 ai-tiny 系列，KV 支持 U32/STR/FLOAT32/ARRAY）、完整 BPE tokenizer、
-mmap 的按需分页（当前是一次性读入物理页）、多核/真线程/futex、
+共享页缓存与写回（mmap 现为私有只读按需分页）、多核/真线程/futex、
 完整 libstdc++ 与异常。
 
 ## AI Shell（仿 zsh 的 aish）

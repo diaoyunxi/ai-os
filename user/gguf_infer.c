@@ -9,6 +9,7 @@ int ai_quant_infer_run(const char *path, char *report, size_t cap);
 int ai_step_infer_run(const char *path, char *report, size_t cap);
 int ai_transformer_run(const char *path, char *report, size_t cap);
 int ai_llama_run(const char *path, char *report, size_t cap);
+int ai_demand_probe(const char *path);
 int main(void)
 {
     static char report[8192];
@@ -58,6 +59,11 @@ int main(void)
         printf("%s", report);
         if (lt >= 0) break;
     }
+    /* P10：ring3 侧 mmap 按需分页探针（跨 3 页 + 文件偏移 + fd 生命周期） */
+    static const char *dpaths[] = { "1:/TINY_LL.GGUF", "0:/TINY_LL.GGUF",
+                                    "2:/TINY_LL.GGUF", 0 };
+    for (int i = 0; dpaths[i]; ++i)
+        if (ai_demand_probe(dpaths[i]) == 0) break;
     static const char *paths[] = { "1:/TINY.GGUF", "0:/TINY.GGUF", "2:/TINY.GGUF", 0 };
     for (int i = 0; paths[i]; ++i) {
         int t = ai_gguf_run(paths[i], report, sizeof(report));

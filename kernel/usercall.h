@@ -14,5 +14,8 @@ uint64_t usercall_clock_ns(void);
 uint64_t usercall_mmap(int fd, uint64_t off, uint64_t len, int prot);
 int      usercall_munmap(uint64_t addr, uint64_t len);
 uint64_t usercall_thread(uint64_t fn, uint64_t arg);
+int      usercall_page_fault(uint64_t addr);   /* #PF 按需补页：1=已修复 */
+uint64_t usercall_demand_faults(void);
+uint64_t usercall_page_pa(uint64_t addr);
 
 #endif

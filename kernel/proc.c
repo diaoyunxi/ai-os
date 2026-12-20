@@ -10,6 +10,11 @@
 #include "pmm.h"
 #include "console.h"
 
+#if !defined(AI_PROC_HOST_TEST)
+extern int usercall_page_fault(uint64_t addr);  /* kernel/usercall.c 按需分页 */
+extern void usercall_on_exit(int pid);
+#endif
+
 static struct proc procs[PROC_MAX];
 static struct proc *g_cur;              /* NULL = 内核 idle */
 static uint64_t     g_idle_frame;      /* idle 栈上的帧槽地址 */
@@ -296,6 +301,20 @@ int proc_kill(int pid)
     return -1;
 }
 
+/* vector 14 且来自 ring3 时，先问按需分页层能否补页。
+   成功则原帧返回（irq_dispatch 返回 0），CPU 重跑故障指令；
+   不成功再走下面的杀进程路径。 */
+int proc_try_demand_page(uint64_t frame_rsp)
+{
+#if !defined(AI_PROC_HOST_TEST)
+    struct trap_frame *f = (struct trap_frame *)(uintptr_t)frame_rsp;
+    if (!f || (f->cs & 3) != 3) return 0;
+    return usercall_page_fault(proc_hw_cr2());
+#else
+    (void)frame_rsp; return 0;
+#endif
+}
+
 int proc_on_exception(uint64_t vector, uint64_t frame_rsp)
 {
     struct trap_frame *f = (struct trap_frame *)(uintptr_t)frame_rsp;
@@ -310,6 +329,9 @@ int proc_on_exception(uint64_t vector, uint64_t frame_rsp)
         console_puts(" fault_addr="); console_put_hex(fa);
     }
     console_puts(" (fault stayed inside its address space)\n");
+#if !defined(AI_PROC_HOST_TEST)
+    if (g_cur) usercall_on_exit(g_cur->pid);  /* 回收 fd 与按需分页驻留页 */
+#endif
     proc_exit_current(128 + (int)vector);
     return 1;
 }

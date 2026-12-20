@@ -27,7 +27,7 @@ static int g_pid = 1;
 static struct vm_space g_fake_vm;
 static struct proc g_proc;
 static uint64_t g_ticks = 12345;
-static uint64_t g_mapped[512];
+static struct { uint64_t va, pa; } g_mapped[512];
 static int g_map_count;
 
 struct proc *proc_current(void) { g_proc.pid = g_pid; g_proc.vm = &g_fake_vm; return &g_proc; }
@@ -53,18 +53,34 @@ int vm_map(struct vm_space *s, uint64_t va, uint64_t pa, uint32_t flags)
 {
     (void)s; (void)flags;
     if (g_map_count >= 512) return -1;
-    for (int i = 0; i < g_map_count; ++i) if (g_mapped[i] == va) return -1;
-    g_mapped[g_map_count++] = va;
+    for (int i = 0; i < g_map_count; ++i) if (g_mapped[i].va == va) return -1;
+    g_mapped[g_map_count].va = va;
+    g_mapped[g_map_count].pa = pa;
+    ++g_map_count;
     return 0;
 }
 int vm_unmap(struct vm_space *s, uint64_t va, int free_phys)
 {
-    (void)s; (void)free_phys;
-    for (int i = 0; i < g_map_count; ++i) if (g_mapped[i] == va) {
+    (void)s;
+    for (int i = 0; i < g_map_count; ++i) if (g_mapped[i].va == va) {
+        if (free_phys) pmm_free((void *)(uintptr_t)g_mapped[i].pa, 1);
         g_mapped[i] = g_mapped[--g_map_count];
         return 0;
     }
     return -1;
+}
+/* 未驻留页模拟「内核直接映射大页/空 PT 项」：存在但无 VM_U */
+int vm_lookup(struct vm_space *s, uint64_t va, uint64_t *pa, uint32_t *flags)
+{
+    (void)s;
+    if (pa) *pa = 0;
+    if (flags) *flags = 0;
+    for (int i = 0; i < g_map_count; ++i) if (g_mapped[i].va == va) {
+        if (pa) *pa = g_mapped[i].pa;
+        if (flags) *flags = VM_U | VM_W;
+        break;
+    }
+    return 0;
 }
 
 static int add_image(const char *dir, const char *name)
@@ -140,20 +156,36 @@ int main(int argc, char **argv)
           "fd table rejects access from another pid");
     g_pid = 1;
 
-    /* 真 MMAP：逐页读文件并映射 */
+    /* 按需分页 MMAP：只登记 VMA，#PF 时才分配并回填文件页 */
     g_map_count = 0;
+    uint64_t faults0 = usercall_demand_faults();
     uint64_t addr = usercall_mmap(fd, 0, strlen(HELLO), AI_PROT_READ);
     CHECK(addr != (uint64_t)-1 && addr == 0x20000000ULL, "mmap returns private VA");
-    CHECK(g_map_count == 1, "mmap installs exactly one 4KiB user page");
-    uint8_t *mapped = pmm_alloc(1);
-    uint32_t got = 0;
-    CHECK(fs_pread(path, 0, mapped, 64, &got) == 0 && got == strlen(HELLO) &&
-          !memcmp(mapped, HELLO, strlen(HELLO)), "fs_pread backfill matches mmap source");
-    pmm_free(mapped, 1);
+    CHECK(g_map_count == 0, "mmap registers VMA without allocating any page");
     CHECK(usercall_mmap(fd, 0, 300ULL << 20, 1) == (uint64_t)-1,
-          "mmap rejects >256MiB (memory hard limit)");
+          "mmap rejects >256MiB (address space hard limit)");
+    CHECK(usercall_page_fault(addr + 0x123) == 1,
+          "#PF inside VMA is resolved by demand paging");
+    CHECK(g_map_count == 1 && g_mapped[0].va == addr,
+          "demand page installs exactly one 4KiB user page");
+    uint64_t pa = usercall_page_pa(addr);
+    CHECK(pa != 0 && !memcmp((void *)(uintptr_t)pa, HELLO, strlen(HELLO)),
+          "demand page content matches the real file via fs_pread");
+    CHECK(usercall_page_fault(addr) == 0 && g_map_count == 1,
+          "second #PF on resident page is a real error, no double alloc");
+    CHECK(usercall_page_fault(addr + 0x100000) == 0,
+          "#PF outside any VMA is rejected (isolation preserved)");
+    g_pid = 2;
+    CHECK(usercall_page_fault(addr) == 0, "#PF from another pid cannot touch VMA");
+    g_pid = 1;
+    CHECK(usercall_demand_faults() == faults0 + 1,
+          "demand fault counter records exactly one backfill");
+    CHECK(usercall_close(fd) == 0, "close fd while VMA still alive");
+    CHECK(usercall_page_pa(addr) != 0, "VMA keeps its own path copy after close");
     CHECK(usercall_munmap(addr, 0) == 0 && g_map_count == 0,
-          "munmap releases pages");
+          "munmap releases resident pages only");
+    fd = usercall_open(path, AI_O_RDONLY, 0);
+    CHECK(fd >= 0, "reopen after munmap for remaining checks");
 
     /* 时钟 / 线程降级 */
     struct ai_timespec ts;

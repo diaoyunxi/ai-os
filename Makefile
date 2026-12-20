@@ -267,6 +267,14 @@ test-freestanding-math:
 		-Wl,--allow-multiple-definition -o $(BUILD)/test_freestanding_math
 	$(BUILD)/test_freestanding_math
 
+# P10：ring3 侧按需分页探针（宿主用原生 mmap/read 验证偏移比对逻辑）
+test-demand-probe:
+	$(PYTHON) tools/make_llama_gguf.py
+	$(CC) -O2 -std=gnu11 -I include -I user \
+		tools/test_demand_probe_host.c user/demand_probe.c \
+		-o $(BUILD)/test_demand_probe
+	$(BUILD)/test_demand_probe $(BUILD)/tiny_llama.gguf
+
 # P9：2 层 Llama 风格 Transformer（RoPE + 多层 KV cache + SwiGLU FFN）
 test-llama:
 	$(PYTHON) tools/make_llama_gguf.py
@@ -349,7 +357,7 @@ test-gguf:
 test-usercall:
 	python3 tools/make_test_fs.py
 	$(CC) -O1 -g -std=gnu11 -Wall -Wextra -Wno-unused-parameter \
-		-I include -I kernel -I kernel/fs \
+		-DAI_USRCALL_HOST_TEST -I include -I kernel -I kernel/fs \
 		tools/test_usercall.c kernel/usercall.c \
 		kernel/fs/blkdev.c kernel/fs/vfs.c kernel/fs/fat.c \
 		kernel/fs/ext.c kernel/fs/ntfs.c -o $(BUILD)/test_usercall

@@ -76,6 +76,7 @@ int      proc_embryo_guard_selftest(void);
 uint64_t sched_frame(uint64_t frame_rsp);
 /* CPU 异常：返回 1 表示已按「杀掉用户进程」处理并触发调度 */
 int      proc_on_exception(uint64_t vector, uint64_t frame_rsp);
+int      proc_try_demand_page(uint64_t frame_rsp);
 
 /* 硬件相关，proc_hw.c 实现（host 测试可替换） */
 void     proc_hw_kernel_init(void);

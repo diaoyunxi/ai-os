@@ -43,6 +43,8 @@ uint64_t irq_dispatch(uint64_t vector, uint64_t frame_rsp)
         if (handlers[irq]) handlers[irq]();
         return 0;
     }
+    /* #PF 先尝试按需分页补页：成功则重跑故障指令，不做调度也不杀进程 */
+    if (vector == 14 && proc_try_demand_page(frame_rsp)) return 0;
     /* 用户态异常（#PF/#GP/#UD/#DF）：杀掉该进程并调度，内核继续运行 */
     if (proc_on_exception(vector, frame_rsp)) return sched_frame(frame_rsp);
     /* 内核态异常：打印向量号后停机，便于定位底层问题 */

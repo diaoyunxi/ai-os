@@ -49,7 +49,7 @@ jobs:
           echo "::notice::entries: ELF=$(readelf -h build/bootx64.so | grep 'Entry point') PE=$(objdump -f build/BOOTX64.EFI | grep -i 'start address')"
           echo "::notice::PE sections: $(objdump -h build/BOOTX64.EFI | grep -E '^ *[0-9]+ ' | tr '\n' '|')"
           for t in test-net test-wifi test-wifi-flow test-fs test-shell \
-                   test-persist test-proc test-pmm test-vm-fallback test-lfn test-gs test-libm test-ggml-scalar test-ggml-upstream test-ggml-vecdot test-quant-infer test-step-infer test-transformer test-llama test-freestanding-math test-heap test-usercall test-gguf test-efi; do
+                   test-persist test-proc test-pmm test-vm-fallback test-lfn test-gs test-libm test-ggml-scalar test-ggml-upstream test-ggml-vecdot test-quant-infer test-step-infer test-transformer test-llama test-demand-probe test-freestanding-math test-heap test-usercall test-gguf test-efi; do
             echo "::group::$t"
             if make "$t" > /tmp/mk.log 2>&1; then
               echo "::endgroup::"
@@ -274,6 +274,13 @@ jobs:
           check "AI OS llama tokens: 7 -> 11 -> 2 -> 8 -> 1"
           check "llama step 4: in=8 -> 1 (RoPE pos=4, kv_len=5"
           check "llama GGUF: ver=3 tensors=21 kv=11"
+          check "AI OS demand paging: PASS (3 pages, file offset 4096"
+          grep -qF "AI OS demand paging: PASS (3 pages, file offset 4096" build/smoke.log || \
+            { echo "::error::ring3 demand paging probe did not pass on target"; exit 1; }
+          check "usercall: mmap VMA"
+          ND=$(grep -cF "usercall: demand page" build/smoke.log || true)
+          (( ND >= 3 )) || { echo "::error::expected >=3 demand page faults, got $ND"; exit 1; }
+          echo "::notice::demand page faults seen: $ND"
           check "ggml upstream vec_dot: PASS (27/27)"
           grep -qF "ggml upstream vec_dot: PASS (27/27)" build/smoke.log || \
             { echo "::error::upstream ggml vec_dot kernels did not run on target"; exit 1; }

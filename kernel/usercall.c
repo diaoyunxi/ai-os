@@ -32,12 +32,16 @@ struct ufd {
 
 struct umap {
     int      used, pid;
-    uint64_t addr, len;
+    uint64_t addr, len;          /* 页对齐后的 VMA 区间 */
+    uint64_t file_off, file_size;/* 映射起点在文件内的偏移 / 文件总大小 */
+    uint32_t flags;              /* vm_map 用的 VM_U/W/X 权限 */
+    char     path[AI_FS_PATH];   /* fd 可被 close，VMA 自带路径副本 */
 };
 
 static struct ufd  g_fds[UFD_MAX];
 static struct umap g_maps[UMAP_MAX];
 static uint64_t    g_map_next = UMAP_BASE;
+static uint64_t    g_faults;     /* 成功处理的缺页次数（诊断/回归用） */
 
 static uint32_t slen(const char *s)
 { uint32_t n = 0; while (s[n]) ++n; return n; }
@@ -54,6 +58,18 @@ static struct ufd *fd_get(int fd, int pid)
     return (f->used && f->pid == pid) ? f : (struct ufd *)0;
 }
 
+/* 只释放真正驻留过的用户页：VMA 内未触发缺页的项可能指向内核直接映射的
+   supervisor 页（展开 2MiB 大页时填的），绝不能 pmm_free 掉内核内存。 */
+static void unmap_resident(struct proc *p, struct umap *m)
+{
+    if (!p || !p->vm) return;
+    for (uint64_t va = m->addr; va < m->addr + m->len; va += VM_PAGE) {
+        uint32_t fl = 0;
+        if (vm_lookup(p->vm, va, (uint64_t *)0, &fl) == 0 && (fl & VM_U))
+            vm_unmap(p->vm, va, 1);
+    }
+}
+
 /* 进程退出时回收其 fd 与映射，避免占满表 */
 void usercall_on_exit(int pid)
 {
@@ -62,10 +78,7 @@ void usercall_on_exit(int pid)
     struct proc *p = proc_current();
     for (int i = 0; i < UMAP_MAX; ++i) {
         if (!g_maps[i].used || g_maps[i].pid != pid) continue;
-        if (p && p->vm) {
-            for (uint64_t va = g_maps[i].addr; va < g_maps[i].addr + g_maps[i].len;
-                 va += VM_PAGE) vm_unmap(p->vm, va, 1);
-        }
+        unmap_resident(p, &g_maps[i]);
         g_maps[i].used = 0;
     }
 }
@@ -145,8 +158,10 @@ int usercall_clock(int clk, struct ai_timespec *out)
 uint64_t usercall_clock_ns(void)
 { extern uint64_t irq_ticks(void); return irq_ticks() * 10000000ULL; }
 
-/* 真 mmap（文件映射）：逐页分配物理内存、按偏移读文件内容、挂进进程私有页表。
-   不做按需分页，也不共享页缓存；长度上限 256 MiB，超出明确失败。 */
+/* 按需分页 mmap（文件映射）：只登记 VMA，不分配物理页、不读文件。
+   首次访问由 #PF 走 usercall_page_fault() 分配页 + 按偏移读文件 + vm_map，
+   然后原样返回用户态重跑故障指令。长度上限 256 MiB（地址空间保留量），
+   实际物理占用只随访问过的页增长。 */
 uint64_t usercall_mmap(int fd, uint64_t off, uint64_t len, int prot)
 {
     struct ufd *f = fd_get(fd, cur_pid());
@@ -154,7 +169,6 @@ uint64_t usercall_mmap(int fd, uint64_t off, uint64_t len, int prot)
     if (!f || !p || !p->vm || !len || len > MMAP_MAX_LEN) return (uint64_t)-1;
     if (off + len > f->size) return (uint64_t)-1;
     uint64_t pages = (len + VM_PAGE - 1) / VM_PAGE;
-    if (pages > pmm_free_count() / 2) return (uint64_t)-1;
 
     int slot = -1;
     for (int i = 0; i < UMAP_MAX; ++i) if (!g_maps[i].used) { slot = i; break; }
@@ -163,31 +177,72 @@ uint64_t usercall_mmap(int fd, uint64_t off, uint64_t len, int prot)
     if (va + pages * VM_PAGE > UMAP_LIMIT) return (uint64_t)-1;
     g_map_next = va + pages * VM_PAGE;
 
-    uint32_t flags = VM_U | (prot & AI_PROT_WRITE ? VM_W : 0)
-                          | (prot & AI_PROT_EXEC ? VM_X : 0);
-    uint64_t done = 0;
-    for (uint64_t k = 0; k < pages; ++k) {
-        void *pa = pmm_alloc(1);
-        if (!pa) goto fail;
-        uint32_t got = 0;
-        uint64_t at = off + k * VM_PAGE;
-        uint32_t want = (uint32_t)(len - k * VM_PAGE < VM_PAGE ? len - k * VM_PAGE : VM_PAGE);
-        if (fs_pread(f->path, at, pa, want, &got)) { pmm_free(pa, 1); goto fail; }
-        if (vm_map(p->vm, va + k * VM_PAGE, (uint64_t)(uintptr_t)pa, flags)) {
-            pmm_free(pa, 1); goto fail;
-        }
-        done = k + 1;
-    }
-    g_maps[slot].used = 1; g_maps[slot].pid = p->pid;
-    g_maps[slot].addr = va; g_maps[slot].len = pages * VM_PAGE;
-    console_puts("usercall: mmap "); console_put_hex(va);
+    struct umap *m = &g_maps[slot];
+    m->used = 1; m->pid = p->pid;
+    m->addr = va; m->len = pages * VM_PAGE;
+    m->file_off = off; m->file_size = f->size;
+    m->flags = VM_U | (prot & AI_PROT_WRITE ? VM_W : 0)
+                    | (prot & AI_PROT_EXEC ? VM_X : 0);
+    scopy(m->path, f->path, AI_FS_PATH);
+    console_puts("usercall: mmap VMA "); console_put_hex(va);
     console_puts(" len="); console_put_u64(pages * VM_PAGE);
-    console_puts("\n");
+    console_puts(" (demand paging)\n");
     return va;
+}
 
-fail:
-    for (uint64_t k = 0; k < done; ++k) vm_unmap(p->vm, va + k * VM_PAGE, 1);
-    return (uint64_t)-1;
+/* #PF 时由 proc.c 调用。返回 1 = 已补页，可原帧返回重跑指令；0 = 真错误。
+   只处理「当前进程的 VMA 内、尚未驻留用户页」的缺页；越界/别的进程/
+   已驻留页上的权限错误一律交回异常路径杀进程，保持隔离语义。 */
+int usercall_page_fault(uint64_t addr)
+{
+    struct proc *p = proc_current();
+    if (!p || !p->vm) return 0;
+    uint64_t va = addr & ~(uint64_t)(VM_PAGE - 1);
+    for (int i = 0; i < UMAP_MAX; ++i) {
+        struct umap *m = &g_maps[i];
+        if (!m->used || m->pid != p->pid) continue;
+        if (va < m->addr || va >= m->addr + m->len) continue;
+        uint32_t fl = 0;
+        if (vm_lookup(p->vm, va, (uint64_t *)0, &fl) == 0 && (fl & VM_U))
+            return 0;                    /* 已驻留却仍 #PF：真的权限/写错误 */
+        uint64_t k = (va - m->addr) / VM_PAGE;
+        uint64_t at = m->file_off + k * VM_PAGE;
+        uint64_t avail = at < m->file_size ? m->file_size - at : 0;
+        uint32_t want = (uint32_t)(avail < VM_PAGE ? avail : VM_PAGE);
+        void *pa = pmm_alloc(1);        /* pmm_alloc 已清零，尾部自然补 0 */
+        if (!pa) return 0;
+        if (want) {
+            uint32_t got = 0;
+            if (fs_pread(m->path, at, pa, want, &got) || got != want) {
+                pmm_free(pa, 1); return 0;
+            }
+        }
+        if (vm_map(p->vm, va, (uint64_t)(uintptr_t)pa, m->flags)) {
+            pmm_free(pa, 1); return 0;
+        }
+#if !defined(AI_USRCALL_HOST_TEST)
+        __asm__ volatile("invlpg (%0)" : : "r"(va) : "memory");
+        vm_activate(p->vm->cr3);       /* PD 大页展开后全量刷 paging cache */
+#endif
+        ++g_faults;
+        console_puts("usercall: demand page "); console_put_hex(va);
+        console_puts(" off="); console_put_hex(at);
+        console_puts("\n");
+        return 1;
+    }
+    return 0;
+}
+
+/* 诊断/回归：成功缺页次数、某 VMA 已驻留的物理页地址（0 表示未驻留） */
+uint64_t usercall_demand_faults(void) { return g_faults; }
+uint64_t usercall_page_pa(uint64_t addr)
+{
+    struct proc *p = proc_current();
+    if (!p || !p->vm) return 0;
+    uint64_t pa = 0; uint32_t fl = 0;
+    if (vm_lookup(p->vm, addr & ~(uint64_t)(VM_PAGE - 1), &pa, &fl) == 0 &&
+        (fl & VM_U)) return pa;
+    return 0;
 }
 
 int usercall_munmap(uint64_t addr, uint64_t len)
@@ -198,8 +253,7 @@ int usercall_munmap(uint64_t addr, uint64_t len)
         struct umap *m = &g_maps[i];
         if (!m->used || m->pid != cur_pid() || m->addr != addr) continue;
         if (len && len != m->len) return -1;
-        for (uint64_t va = m->addr; va < m->addr + m->len; va += VM_PAGE)
-            vm_unmap(p->vm, va, 1);
+        unmap_resident(p, m);
         m->used = 0;
         return 0;
     }
