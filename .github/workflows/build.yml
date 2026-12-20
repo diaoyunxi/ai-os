@@ -55,8 +55,8 @@ jobs:
               echo "::endgroup::"
             else
               echo "::error::make $t failed"
-              tail -60 /tmp/mk.log | while IFS= read -r l; do echo "::error::log: $l"; done
-              echo "::error::refdiff: $(git -c safe.directory=$PWD diff -- user/gguf_upstream_ref.h | head -30 | tr '\n' '|')"
+              echo "::error::diag: $(grep -aiE 'error|fail|undefined|drift|^[-+]' /tmp/mk.log | tail -25 | tr '\n' '|')"
+              echo "::error::tail: $(tail -6 /tmp/mk.log | tr '\n' '|')"
               echo "::endgroup::"
               exit 1
             fi

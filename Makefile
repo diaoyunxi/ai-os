@@ -316,7 +316,8 @@ test-gguf-upstream:
 		-o $(BUILD)/gguf_upstream_objs/toolchain_sysroot_src_cxxabi.cpp.o
 	g++ -O2 $(BUILD)/gguf_upstream_objs/*.o -o $(BUILD)/test_gguf_upstream -lm -lpthread
 	$(BUILD)/test_gguf_upstream $(BUILD)/tiny_llama_a.gguf
-	$(GIT) diff --exit-code -- user/gguf_upstream_ref.h
+	$(GIT) diff --exit-code -- user/gguf_upstream_ref.h || \
+	  { echo "gguf upstream ref drift:"; $(GIT) diff -- user/gguf_upstream_ref.h | head -40; exit 1; }
 
 test-ggml-cpu:
 	$(PYTHON) tools/make_ggml_cpu_ref.py
