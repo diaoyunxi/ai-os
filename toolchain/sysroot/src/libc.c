@@ -242,6 +242,14 @@ void *malloc(size_t n)
                 break;
             }
             if (sz < need) continue;
+            /* 硬防线：写 tail 头之前，向内核确认该地址确实落在已映射的
+               break 内。用户态任何被越界写放大的 size / 堆上界都骗不过
+               这一关；不通过就整链作废、重新向 SBRK 要页。 */
+            uint64_t real_brk = ai_syscall3(AI_SYS_SBRK, 0, 0, 0);
+            if ((uint8_t *)f + need + BLK_HDR > (uint8_t *)(uintptr_t)real_brk) {
+                g_free = (struct block *)0;
+                break;
+            }
             fl_remove(f);
             if (sz - need >= BLK_HDR + 32) {
                 struct block *tail = (struct block *)(void *)((uint8_t *)f + need);
