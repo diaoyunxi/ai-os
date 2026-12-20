@@ -253,6 +253,7 @@ uint64_t sched_frame(uint64_t frame_rsp)
         return 0;                 /* 本来就在 idle，正常返回本次中断 */
     }
     /* 临时诊断：限量打印每次上下文切换，定位 idle 流为何不恢复 */
+#ifndef AI_PROC_HOST_TEST
     {
         static int swlog;
         if (swlog < 14) {
@@ -265,6 +266,7 @@ uint64_t sched_frame(uint64_t frame_rsp)
             console_puts("\n");
         }
     }
+#endif
     if (!g_cur) {
         /* 只在真正离开内核 idle 时记录返回点，并复制帧到私有副本。
            idle 期间的其它中断不改动二者，避免把 kmain 的执行帧改写成
