@@ -42,6 +42,14 @@ mini-std（`unordered_set` 区间 insert/erase、`NULL=nullptr`）与
 不链接。上游 `ggml_graph_plan()` / `ggml_graph_compute()` 现在在 AI OS
 ring3 真实执行 7 节点计算图，见主 README 的 P15 段。
 
+## P16 追加：上游 gguf.cpp 加载器（同 commit，仍未修改）
+
+`src/gguf.cpp`(1752 行) 与 `include/gguf.h`(212 行) 接入。
+`gguf_init_from_buffer` / `gguf_init_from_file` 在 AI OS ring3 真实解析
+90 KV / 90 张量量级的 GGUF，与独立 Python 规范解析逐项比对。
+该单元是唯一以 `-fexceptions` 编译的上游文件，异常 ABI 由本系统
+`cxxabi.cpp` 降级桩提供；详见主 README 的 P16 段。
+
 ## 验证链路
 
 1. `tools/make_ggml_upstream_ref.py`：用宿主 gcc 编译同一份上游源码与

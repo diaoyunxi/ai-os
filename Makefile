@@ -274,6 +274,50 @@ test-vsnprintf:
 	$(BUILD)/test_vsnprintf
 
 # P15：上游 ggml-cpu 后端本体真正执行一张计算图（7 节点 / 24 值）
+# P16：上游 gguf.cpp 加载器（gguf_init_from_buffer / gguf_init_from_file）
+test-gguf-upstream:
+	$(PYTHON) tools/make_gguf_upstream_ref.py
+	mkdir -p $(BUILD)/gguf_upstream_objs
+	rm -f $(BUILD)/gguf_upstream_objs/*.o
+	@for f in tools/test_gguf_upstream_host.c user/gguf_upstream_test.c \
+		third_party/ggml/src/ggml.c third_party/ggml/src/ggml-alloc.c \
+		third_party/ggml/src/ggml-quants.c \
+		third_party/ggml/src/ggml-cpu/quants.c \
+		third_party/ggml/src/ggml-cpu/ggml-cpu.c \
+		user/ggml_base_meta_stub.c; do \
+		$(CC) -O2 -std=gnu11 -D_GNU_SOURCE $(UPSTREAM_INC) -DGGML_CPU_GENERIC \
+			-DAI_GGML_BASE_PRESENT -c $$f \
+			-o $(BUILD)/gguf_upstream_objs/$$(echo $$f | tr / _).o || exit 1; \
+	done
+	@for f in third_party/ggml/src/ggml-backend.cpp \
+		third_party/ggml/src/ggml-threading.cpp \
+		third_party/ggml/src/ggml-cpu/ggml-cpu.cpp \
+		third_party/ggml/src/ggml-cpu/ops.cpp \
+		third_party/ggml/src/ggml-cpu/traits.cpp \
+		third_party/ggml/src/ggml-cpu/binary-ops.cpp \
+		third_party/ggml/src/ggml-cpu/unary-ops.cpp \
+		third_party/ggml/src/ggml-cpu/vec.cpp \
+		third_party/ggml/src/ggml-cpu/hbm.cpp \
+		third_party/ggml/src/ggml-cpu/amx/amx.cpp \
+		third_party/ggml/src/ggml-cpu/amx/mmq.cpp \
+		third_party/ggml/src/ggml-cpu/tiled/tiled.cpp \
+		third_party/ggml/src/ggml-cpu/tiled/tiled-kernel.cpp; do \
+		g++ -O2 -std=c++17 $(UPSTREAM_INC) -D_GNU_SOURCE -DAI_GGML_BASE_PRESENT \
+			-c $$f -o $(BUILD)/gguf_upstream_objs/$$(echo $$f | tr / _).o || exit 1; \
+	done
+	@# gguf.cpp 是唯一用 -fexceptions 编译的上游单元（写盘路径有 throw）；
+	@# cxxabi.cpp 提供最小异常 ABI 桩，正常读取路径不抛异常。
+	g++ -O2 -std=c++17 -fexceptions $(UPSTREAM_INC) -D_GNU_SOURCE \
+		-DAI_GGML_BASE_PRESENT -c third_party/ggml/src/gguf.cpp \
+		-o $(BUILD)/gguf_upstream_objs/third_party_ggml_src_gguf.cpp.o
+	g++ -O2 -std=c++17 -fexceptions $(UPSTREAM_INC) -nostdinc++ \
+		-I toolchain/sysroot/include/cxx -D_GNU_SOURCE \
+		-c toolchain/sysroot/src/cxxabi.cpp \
+		-o $(BUILD)/gguf_upstream_objs/toolchain_sysroot_src_cxxabi.cpp.o
+	g++ -O2 $(BUILD)/gguf_upstream_objs/*.o -o $(BUILD)/test_gguf_upstream -lm -lpthread
+	$(BUILD)/test_gguf_upstream $(BUILD)/tiny_llama_a.gguf
+	$(GIT) diff --exit-code -- user/gguf_upstream_ref.h
+
 test-ggml-cpu:
 	$(PYTHON) tools/make_ggml_cpu_ref.py
 	mkdir -p $(BUILD)/ggml_cpu_objs

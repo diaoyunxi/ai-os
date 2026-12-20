@@ -10,3 +10,5 @@ inline void operator delete[](void *p) noexcept { free(p); }
 inline void operator delete(void *p, size_t) noexcept { free(p); }
 inline void operator delete[](void *p, size_t) noexcept { free(p); }
 inline void operator delete(void *p, void *) noexcept {}
+
+namespace std { class bad_alloc { public: const char *what() const noexcept { return "bad_alloc"; } }; }

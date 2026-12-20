@@ -181,7 +181,7 @@ class Model:
         sp = self.sp
         return [
             s('general.architecture') + u32(V_STR) + s('ai-tiny-llama-generic'),
-            s('general.alignment') + u32(V_U64) + struct.pack('<Q', ALIGN),
+            s('general.alignment') + u32(V_U32) + u32(ALIGN),
             s('ai.dim') + u32(V_U32) + u32(sp.dim),
             s('ai.n_head') + u32(V_U32) + u32(sp.nh),
             s('ai.n_layer') + u32(V_U32) + u32(sp.nl),

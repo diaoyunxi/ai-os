@@ -60,8 +60,14 @@ for f in ggml-backend.cpp ggml-threading.cpp \
         -D_GNU_SOURCE -DAI_GGML_BASE_PRESENT -DGGML_CPU_GENERIC \
         -c "$ROOT/third_party/ggml/src/$f" -o "$TMP/$(echo "$f" | tr / _).o"
 done
-g++ "${CXXFLAGS[@]}" "${TARGET_FLAGS[@]}" "${INC[@]}" \
+g++ "${CXXFLAGS[@]}" "${TARGET_FLAGS[@]}" "${INC[@]}" -fexceptions \
     -c "$ROOT/toolchain/sysroot/src/cxxabi.cpp" -o "$TMP/cxxabi.o"
+# P16：上游 gguf.cpp 是唯一用 -fexceptions 编译的上游单元（写盘路径有
+# throw）；异常 ABI 与 typeinfo vtable 由 cxxabi.o 如实降级提供。
+echo "==> compile upstream gguf.cpp loader for AI OS"
+g++ "${CXXFLAGS[@]}" "${TARGET_FLAGS[@]}" "${INC[@]}" -fexceptions \
+    -D_GNU_SOURCE -DAI_GGML_BASE_PRESENT -DGGML_CPU_GENERIC \
+    -c "$ROOT/third_party/ggml/src/gguf.cpp" -o "$TMP/gguf.o"
 
 echo "==> compile mini_std.elf (C++17 mini-std, no libstdc++)"
 g++ "${CXXFLAGS[@]}" "${TARGET_FLAGS[@]}" "${INC[@]}" \
@@ -74,7 +80,8 @@ build "$OUT/shell.elf" gcc -std=gnu11 \
 # GGML_CPU_GENERIC 令 arch-fallback.h 选中 27 个纯标量 *_generic 实现
 build "$OUT/gguf_infer.elf" gcc -std=gnu11 -D_GNU_SOURCE -DGGML_CPU_GENERIC -DAI_GGML_BASE_PRESENT \
     "$TMP"/ggml-backend.cpp.o "$TMP"/ggml-threading.cpp.o \
-    "$TMP"/ggml-cpu_*.o "$TMP/cxxabi.o" \
+    "$TMP"/ggml-cpu_*.o "$TMP/cxxabi.o" "$TMP/gguf.o" \
+    "$ROOT/user/gguf_upstream_test.c" \
     "$ROOT/third_party/ggml/src/ggml.c" \
     "$ROOT/third_party/ggml/src/ggml-alloc.c" \
     "$ROOT/third_party/ggml/src/ggml-cpu/ggml-cpu.c" \

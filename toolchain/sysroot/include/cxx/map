@@ -1,10 +1,15 @@
 #pragma once
 #include <vector>
 #include <utility>
+#include <initializer_list>
+#include <algorithm>
+#include <ctype.h>   /* 上游 gguf.cpp 用全局 ::isprint，间接带入 */
 namespace std {
 template <class K, class V, class C = void*> class map {
     vector<pair<K,V>> d_;
 public:
+    map() = default;
+    map(initializer_list<pair<K,V>> il) { for (auto &x : il) d_.push_back(x); }
     size_t size() const { return d_.size(); }
     bool empty() const { return d_.empty(); }
     void clear(){ d_.clear(); }

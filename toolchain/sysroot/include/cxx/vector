@@ -62,6 +62,24 @@ public:
     void clear() { while (n_) d_[--n_].~T(); }
     void assign(size_t n, const T &v) { clear(); resize(n, v); }
     void shrink_to_fit() {}
+    iterator erase(const_iterator pos) {
+        size_t i = (size_t)(pos - d_);
+        if (i >= n_) return end();
+        d_[i].~T();
+        for (size_t j = i; j + 1 < n_; ++j) { new (d_ + j) T(static_cast<T&&>(d_[j+1])); d_[j+1].~T(); }
+        --n_;
+        return d_ + i;
+    }
+    template <class It> void insert(const_iterator pos, It first, It last) {
+        size_t i = (size_t)(pos - d_);
+        size_t k = 0; for (It it = first; it != last; ++it) ++k;
+        if (!k) return;
+        grow(n_ + k);
+        for (size_t j = n_; j > i; --j) { new (d_ + j + k - 1) T(static_cast<T&&>(d_[j-1])); d_[j-1].~T(); }
+        size_t j = i;
+        for (It it = first; it != last; ++it, ++j) new (d_ + j) T(*it);
+        n_ += k;
+    }
     void swap(vector &o) { auto d=d_;auto n=n_;auto c=cap_; d_=o.d_;n_=o.n_;cap_=o.cap_;o.d_=d;o.n_=n;o.cap_=c; }
 };
 }

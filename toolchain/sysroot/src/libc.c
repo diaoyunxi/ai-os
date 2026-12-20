@@ -550,6 +550,15 @@ int fflush(FILE *f) { (void)f; return 0; }
 int fputs(const char *s, FILE *f)
 { int fd = f ? f->fd : 1; return (fd >= 0 && fd <= 2) ? (int)write(fd, s, strlen(s)) : EOF; }
 int putchar(int c) { char b = (char)c; return (int)write(1, &b, 1); }
+off_t ftello(FILE *f) { return (off_t)lseek(f->fd - 1, 0, SEEK_CUR); }
+int fseeko(FILE *f, off_t off, int whence)
+{
+    if (!f) return -1;
+    off_t r = lseek(f->fd - 1, off, whence);
+    if (r == (off_t)-1) return -1;
+    f->eof = 0;
+    return 0;
+}
 /* 无缓冲 stdio 的行读取：上游 ggml-cpu.cpp 读 /proc/cpuinfo、ggml-cpu.c
    读 /sys 时会调；AI OS 无这些文件，fopen 已返回 NULL，此实现仅为链接
    完整与将来真实文件读取用。逐字节 read 直到换行或缓冲满。 */

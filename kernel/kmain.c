@@ -153,7 +153,9 @@ static void fb_num(uint64_t v)
    没有该卷/文件时完全跳过，不改变正常启动行为。 */
 static void autorun_gguf_probe(void)
 {
-    static uint8_t elf[1048576]; /* 容纳上游 ggml-base 本体 + 全套推理探针的 ELF */
+    /* P16 上游 gguf.cpp 接入后 ELF 约 1.01 MiB，扩到 2 MiB 留余量。
+       该缓冲位于内核 .bss，由 UEFI 恒等映射覆盖，不占用户地址空间。 */
+    static uint8_t elf[2097152];
     uint32_t size = 0; int isdir = 0, got = 0;
     if (fs_stat("1:/GGUF_INF.ELF", &size, &isdir) || isdir || !size) {
         console_puts("autorun: stat GGUF_INF.ELF failed\n"); return;

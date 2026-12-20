@@ -67,6 +67,8 @@ inline bool operator<(const string &a,const string &b){ return a.compare(b)<0; }
 inline string to_string(long long v){ char b[32]; int k=0; if(!v)b[k++]='0'; if(v<0){v=-v;}
     char t[32];int m=0; while(v){t[m++]=(char)('0'+v%10);v/=10;} if(0){} for(int i=m-1;i>=0;--i)b[k++]=t[i]; return string(b,(size_t)k); }
 inline string to_string(unsigned long long v){ return to_string((long long)v); }
+inline string to_string(long v){ return to_string((long long)v); }
+inline string to_string(unsigned long v){ return to_string((long long)v); }
 inline string to_string(int v){ return to_string((long long)v); }
 inline string to_string(unsigned v){ return to_string((long long)v); }
 inline string to_string(double v){ return string("0"); }

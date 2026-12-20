@@ -4,6 +4,10 @@
 extern "C" {
 #endif
 #include <stdint.h>
+#define PRIu32 "u"
+#define PRIi32 "d"
+#define PRId32 "d"
+#define PRIx32 "x"
 #define PRIu64 "lu"
 #define PRIi64 "ld"
 #define PRIx64 "lx"

@@ -7,7 +7,9 @@ public:
     size_t size() const { return d_.size(); }
     bool empty() const { return d_.empty(); }
     void clear(){ d_.clear(); }
-    void insert(const T &v){ for(auto &x:d_)if(x==v)return; d_.push_back(v); }
+    struct ins_ret { T *first; bool second; };
+    ins_ret insert(const T &v){ for(auto &x:d_)if(x==v)return ins_ret{&x,false};
+        d_.push_back(v); return ins_ret{&d_.back(),true}; }
     template <class It> void insert(It first, It last){ for(;first!=last;++first) insert(*first); }
     size_t erase(const T &v) {
         for (size_t i = 0; i < d_.size(); ++i)

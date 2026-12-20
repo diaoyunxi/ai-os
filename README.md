@@ -470,8 +470,28 @@ sysroot 为此补齐：`sched.h`（自有头取代宿主，避免 glibc 的
 越权检查），并给 `fclose` 补上 FILE 槽位归还。同时给 `quant_infer` 原本
 静默的 -2..-7/-20 失败分支补了错误行，CI 加 `quant lines` 诊断通道。
 
-**仍未完成**：`gguf.cpp` 加载器、`llama.cpp` 上层（模型加载与
-`llama-cli` 全链路）、可选 CPU repack 后端与 SIMD 变体；主流架构（Llama/Qwen 等）的
+**P16：上游 gguf.cpp 加载器本体**。同 commit 再 vendored **未修改**的
+`src/gguf.cpp`(1752 行) 与 `include/gguf.h`(212 行)。`gguf_init_from_buffer()`
+与 `gguf_init_from_file()` 两条路径都在 AI OS ring3 跑通：前者由探针读入
+整份 GGUF 交给上游解析，后者经上游自己的 `ggml_fopen` + `fseeko`/`ftello`
+走 sysroot 的 FILE 实现。`gguf.cpp` 是唯一用 `-fexceptions` 编译的上游单元
+（写盘路径有 throw）；`cxxabi.cpp` 提供如实降级的异常 ABI 与 typeinfo
+vtable 桩，正常读取路径不抛异常。mini-std 为此补齐 `<map>` 的
+initializer_list 构造、`<vector>` 的 `erase`/`insert`、`<unordered_set>`
+的 `insert` 返回值、`<new>` 的 `bad_alloc`、`<stdexcept>` 的
+`length_error`、`PRIu32`、`ftello/fseeko`、`<cinttypes>`、`to_string(long)`
+等；`stdio`/`ctype` 与 libc 同步补 `fgets`/`ftello`/`fseeko`。
+
+`tools/make_gguf_upstream_ref.py` 用**独立 Python GGUF 规范解析**生成期望值，
+`user/gguf_upstream_test.c` 逐项比对版本/KV 数/张量数/12 个 KV 的
+类型与值/8 个张量的 type、ne、size、offset/data_offset/alignment。
+宿主回归 `make test-gguf-upstream` **254 检查 0 失败**（buffer 127 +
+file 127），实机升为 5 条 CI 硬断言；`ci-cross-check.sh` 目标 ABI 编译与
+`gguf_infer.elf` 开机探针同步接入，autorun 的 ELF 缓冲扩到 2 MiB。
+途中修掉一处 GGUF 规范偏差：`make_llama_specs.py` 把
+`general.alignment` 写成 `V_U64`，上游加载器明确要求 `u32`，已改。
+
+**仍未完成**：`llama.cpp` 上层（模型加载与 `llama-cli` 全链路）、可选 CPU repack 后端与 SIMD 变体；主流架构（Llama/Qwen 等）的
 完整算子族与更多量化类型（当前 Q4_0 与 Q6_K/Q8_K 点积路径）、共享页缓存
 与写回（mmap 现为私有只读按需分页）、完整正则预分词器（当前为 GPT-2
 类别简化版）、meta 后端、多核/真线程/futex、完整 libstdc++ 与异常。

@@ -15,6 +15,7 @@ int ai_bpe_run(const char *path, char *report, size_t cap);
 int ai_quant_llama_run(const char *path, char *report, size_t cap);
 int ai_ggml_base_run(char *report, size_t cap);
 int ai_ggml_cpu_graph_run(char *report, size_t cap);
+int ai_gguf_upstream_run(const char *path, char *report, size_t cap);
 int main(void)
 {
     static char report[8192];
@@ -23,6 +24,15 @@ int main(void)
     int bt0 = ai_ggml_base_run(baserep, sizeof(baserep));
     printf("%s", baserep);
     if (bt0) printf("AI OS ggml-base: FAIL (%d)\n", bt0);
+    /* P16：未修改的上游 gguf.cpp 加载器解析真实 GGUF（buffer + file 双路径） */
+    static char gurep[8192];
+    static const char *gupaths[] = { "1:/TINY_LLA.GGUF", "0:/TINY_LLA.GGUF",
+                                    "2:/TINY_LLA.GGUF", 0 };
+    for (int i = 0; gupaths[i]; ++i) {
+        int gp = ai_gguf_upstream_run(gupaths[i], gurep, sizeof(gurep));
+        printf("%s", gurep);
+        if (gp == 0) break;
+    }
     /* P15：未修改的上游 ggml-cpu 后端真正执行 7 节点计算图 */
     static char cpurep[4096];
     int cprc = ai_ggml_cpu_graph_run(cpurep, sizeof(cpurep));
