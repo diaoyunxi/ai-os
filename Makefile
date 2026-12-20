@@ -267,6 +267,24 @@ test-freestanding-math:
 		-Wl,--allow-multiple-definition -o $(BUILD)/test_freestanding_math
 	$(BUILD)/test_freestanding_math
 
+# P13：真实张量命名 + Q4_0 量化权重的元数据驱动 Llama 推理
+test-quant-llama:
+	$(CC) -O2 -std=gnu11 $(UPSTREAM_INC) \
+		tools/make_q13_blobs.c third_party/ggml/src/ggml-quants.c \
+		user/ggml_upstream_glue.c toolchain/sysroot/src/libm.c \
+		-o $(BUILD)/make_q13_blobs -lm
+	$(PYTHON) tools/make_quant_llama.py --emit-w
+	$(BUILD)/make_q13_blobs $(BUILD)/q13_w.f32 $(BUILD)/q13_q4.bin $(BUILD)/q13_deq.f32
+	$(PYTHON) tools/make_quant_llama.py --emit-gguf
+	$(CC) -O2 -std=gnu11 -DGGML_CPU_GENERIC $(UPSTREAM_INC) \
+		tools/test_quant_llama_host.c user/quant_llama.c user/gguf_loader.c \
+		third_party/ggml/src/ggml-cpu/quants.c \
+		third_party/ggml/src/ggml-quants.c \
+		user/ggml_upstream_glue.c user/ggml_vecdot_tables.c \
+		toolchain/sysroot/src/libm.c -o $(BUILD)/test_quant_llama -lm
+	$(BUILD)/test_quant_llama $(BUILD)/tiny_llama_q4.gguf
+	$(GIT) diff --exit-code -- user/q13_ref.h
+
 # P12：通用 GGUF BPE tokenizer（byte-level BPE / 独立 Python 参考）
 test-bpe:
 	$(PYTHON) tools/make_bpe_gguf.py
@@ -285,6 +303,13 @@ test-gguf-loader:
 	$(PYTHON) tools/make_llama_gguf.py >/dev/null 2>&1 || true
 	$(PYTHON) tools/make_llama_specs.py >/dev/null 2>&1 || true
 	$(PYTHON) tools/make_bpe_gguf.py >/dev/null 2>&1 || true
+	$(CC) -O2 -std=gnu11 $(UPSTREAM_INC) \
+		tools/make_q13_blobs.c third_party/ggml/src/ggml-quants.c \
+		user/ggml_upstream_glue.c toolchain/sysroot/src/libm.c \
+		-o $(BUILD)/make_q13_blobs -lm
+	$(PYTHON) tools/make_quant_llama.py --emit-w >/dev/null
+	$(BUILD)/make_q13_blobs $(BUILD)/q13_w.f32 $(BUILD)/q13_q4.bin $(BUILD)/q13_deq.f32 >/dev/null
+	$(PYTHON) tools/make_quant_llama.py --emit-gguf >/dev/null
 	$(PYTHON) tools/gguf_expect.py
 	$(CC) -O2 -std=gnu11 -I include -I user -I $(BUILD) \
 		tools/test_gguf_loader_host.c user/gguf_loader.c \

@@ -354,9 +354,29 @@ encode/decode 为 6 段文本（含中文、标点、数字、空格）生成期
 预分词用的是 GPT-2 regex 的等价简化（省略缩写词特例与 `\s+(?!\S)`），
 C 与 Python 两侧同规则独立实现，验证有效；完整 regex 引擎尚未实现。
 
+**P13：真实张量命名 + Q4_0 量化权重的元数据驱动推理**。此前"加载器能解析
+张量 info 但推理仍只吃 F32"的缺口已补上。`user/quant_llama.c` 的
+`matvec()` 按 GGUF 张量 type 分派：F32 走普通 GEMV，Q4_0 先用上游
+`quantize_row_q8_0` 量化激活、再用上游 `ggml_vec_dot_q4_0_q8_0` 逐行做
+整数点积；不支持的类型如实拒绝而不猜块布局。张量命名与主流 Llama GGUF
+一致（`blk.N.attn_{norm,q,k,v,o}.weight` / `blk.N.ffn_{norm,gate,up,down}.weight`
+/ `tok_embeddings` / `out_norm` / `output`），维度/层数/θ 仍全从 KV 读。
+
+`tools/make_q13_blobs.c` 调**未修改上游** `quantize_row_q4_0_ref` 与
+`dequantize_row_q4_0` 生成 15 张 Q4_0 权重块；`make_quant_llama.py` 用
+反量化后的「实际生效权重」独立 Python double 逐层重算参考。模型仅
+46 KiB（dim=64、2 层、ff=96），2 层 Transformer 全部线性层都走量化
+整数点积，`make test-quant-llama` 宿主 80/80 逐步 logits 比对通过，
+实机 CI 升为硬断言。`test-gguf-loader` 纳入该文件后扩到 9 文件 /
+**638 项**交叉验证。
+
+途中定位到一处必要初始化：上游 `vec_dot` 的 `fp16→f32` 查找表原本由
+`ggml_cpu_init()` 填充，本系统没有 `ggml-cpu.c`，故推理入口必须显式调
+`ai_ggml_vecdot_tables_init()`，否则所有 d 转换读成 0、logits 全零。
+
 **仍未完成**：llama.cpp/ggml-base 其余本体（计算图/后端/GGUF 加载器）编译、
-主流架构（Llama/Qwen 等）的算子族与张量命名、量化权重（当前加载器能解析
-张量 info 但推理仍只吃 F32）、共享页缓存与写回（mmap 现为私有只读按需分页）、
+主流架构（Llama/Qwen 等）的完整算子族与更多量化类型（当前 Q4_0 与
+Q6_K/Q8_K 点积路径）、共享页缓存与写回（mmap 现为私有只读按需分页）、
 完整正则预分词器（当前为 GPT-2 类别简化版）、多核/真线程/futex、
 完整 libstdc++ 与异常。
 

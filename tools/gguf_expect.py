@@ -16,6 +16,7 @@ FILES = [
     'tiny.gguf', 'tiny_q6.gguf', 'tiny_q6_steps.gguf',
     'tiny_tf.gguf', 'tiny_llama.gguf',
     'tiny_llama_a.gguf', 'tiny_llama_b.gguf', 'bpe_tok.gguf',
+    'tiny_llama_q4.gguf',
 ]
 SCALAR = {0: '>B', 1: '>b'}  # 占位，实际全用小端
 

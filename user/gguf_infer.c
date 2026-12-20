@@ -12,6 +12,7 @@ int ai_llama_run(const char *path, char *report, size_t cap);
 int ai_demand_probe(const char *path);
 int ai_llama_generic_run(const char *path, int spec, char *report, size_t cap);
 int ai_bpe_run(const char *path, char *report, size_t cap);
+int ai_quant_llama_run(const char *path, char *report, size_t cap);
 int main(void)
 {
     static char report[8192];
@@ -60,6 +61,13 @@ int main(void)
         int lt = ai_llama_run(lpaths[i], report, sizeof(report));
         printf("%s", report);
         if (lt >= 0) break;
+    }
+    /* P13：真实张量命名 + Q4_0 量化权重的元数据驱动 Llama 推理 */
+    static const char *q4paths[] = { "1:/Q4_LLAMA.GGUF", "0:/Q4_LLAMA.GGUF", 0 };
+    for (int i = 0; q4paths[i]; ++i) {
+        int qt = ai_quant_llama_run(q4paths[i], report, sizeof(report));
+        printf("%s", report);
+        if (qt >= 0) break;
     }
     /* P12：通用 GGUF BPE tokenizer（byte-level BPE，独立 Python 参考） */
     static const char *bpaths[] = { "1:/BPE_TOK.GGUF", "0:/BPE_TOK.GGUF",
