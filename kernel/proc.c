@@ -337,6 +337,9 @@ uint64_t proc_sys_sbrk(int64_t inc)
     int64_t target = (int64_t)old + inc;
     if (target < (int64_t)p->brk_start) target = (int64_t)p->brk_start;
     uint64_t end = ((uint64_t)target + 0xfff) & ~0xfffULL;
+    console_puts("sbrk: inc="); console_put_u64((uint64_t)inc);
+    console_puts(" old="); console_put_hex(old);
+    console_puts(" end="); console_put_hex(end); console_puts("\n");
     for (uint64_t va = old; va < end; va += VM_PAGE) {
         uint64_t page = va & ~0xfffULL;
         uint32_t f = 0;
