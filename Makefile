@@ -238,7 +238,7 @@ test-gs:
 # 进程隔离测试：真实 vm.c/proc.c 的页表权限、ELF 加载、调度轮转、异常隔离
 test-proc:
 	$(CC) -O1 -g -std=gnu11 -Wall -Wextra -Wno-unused-parameter \
-		-I include -I kernel tools/test_proc.c \
+		-DAI_PROC_HOST_TEST -I include -I kernel tools/test_proc.c \
 		kernel/vm.c kernel/proc.c -o $(BUILD)/test_proc
 	$(BUILD)/test_proc
 

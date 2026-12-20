@@ -12,7 +12,9 @@
 
 static struct proc procs[PROC_MAX];
 static struct proc *g_cur;              /* NULL = 内核 idle */
-static uint64_t     g_idle_frame;
+static uint64_t     g_idle_frame;      /* idle 栈上的帧槽地址 */
+static struct trap_frame g_idle_saved; /* idle 执行流的私有帧副本 */
+static int          g_idle_switch_logged;
 static int          g_next_pid = 1;
 static int          g_rr;
 
@@ -34,6 +36,7 @@ void proc_init(const struct ai_boot_info *bi)
     memzero(procs, sizeof(procs));
     g_cur = (struct proc *)0;
     g_idle_frame = 0;
+    g_idle_switch_logged = 0;
     g_next_pid = 1;
     g_rr = 0;
     console_puts("proc: ring3 isolation ready, 4-level paging + TSS.RSP0 + NX/WP\n");
@@ -229,20 +232,35 @@ uint64_t sched_frame(uint64_t frame_rsp)
     struct proc *next = pick_next();
     if (!next) {
         if (g_cur) {
-            /* 最后一个用户进程退出：切回内核 idle 的保存帧，恢复 kmain 流 */
+            /* 最后一个用户进程退出：切回内核 idle 的保存帧，恢复 kmain 流。
+               idle 栈（g_idle_rsp0）在其间被每一次 PIT/网卡中断反复用作
+               中断栈，原地保存的帧必然被覆盖，因此必须先从私有副本还原。 */
             g_cur = (struct proc *)0;
             proc_hw_enter_idle();
             reap_zombies(frame_rsp);
-            return g_idle_frame ? g_idle_frame : 0;
+            if (!g_idle_frame) return 0;
+#ifndef AI_PROC_HOST_TEST
+            /* host 回归用伪造的 idle 帧地址，不做真实写回 */
+            memcopy((void *)(uintptr_t)g_idle_frame, &g_idle_saved,
+                    sizeof(struct trap_frame));
+#endif
+            if (!g_idle_switch_logged) {
+                g_idle_switch_logged = 1;
+                console_puts("sched: returning to kernel idle flow\n");
+            }
+            return g_idle_frame;
         }
         return 0;                 /* 本来就在 idle，正常返回本次中断 */
     }
-    /* 只在真正离开内核 idle 时记录返回点。此前每次 g_cur==NULL 的 PIT 中断
-       都无条件覆盖 g_idle_frame，会把 kmain 的执行帧改写成某个中断处理内部
-       的帧；用户进程全部退出后 iretq 到那个帧，kmain 的 shell_init/autorun
-       就再也不会被继续执行（实机表现为启动日志停在 isolation selftest，
-       之后只有 wifi/net 中断日志刷屏）。 */
-    if (!g_cur) g_idle_frame = frame_rsp;
+    if (!g_cur) {
+        /* 只在真正离开内核 idle 时记录返回点，并复制帧到私有副本。
+           idle 期间的其它中断不改动二者，避免把 kmain 的执行帧改写成
+           某个中断处理内部的帧。 */
+        g_idle_frame = frame_rsp;
+#ifndef AI_PROC_HOST_TEST
+        memcopy(&g_idle_saved, f, sizeof(struct trap_frame));
+#endif
+    }
     g_cur = next;
     next->state = PROC_RUNNING;
     next->quantum = PROC_QUANTUM;
