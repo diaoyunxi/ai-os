@@ -19,7 +19,7 @@
 #define PROC_USTACK     (4 * VM_PAGE)
 #define PROC_USTACK_TOP 0x10000000ULL   /* 256MiB，落在私有 PD 内 */
 #define PROC_CS3        0x1bULL
-#define PROC_SS3        0x13ULL   /* 与 sysretq 的 SS 一致，见 kmain.c 的 GDT 说明 */
+#define PROC_SS3        0x13ULL   /* 与 sysretq 的 SS 一致；GDT[2] 为 DPL3，见 kmain.c */
 
 /* PROC_EMBRYO：正在分配页表/内核栈/ELF 段的半成品，绝不可被调度器选中。
    spawn 一个 186 KiB ELF 的窗口里有数百次页分配，PIT 中断会在其中到达；

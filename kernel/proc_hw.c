@@ -14,7 +14,7 @@ extern void syscall_set_kernel_rsp(uint64_t top);
 #define MSR_EFER   0xc0000080u
 #define EFER_NXE   (1u << 11)
 #define CR0_WP     (1u << 16)
-#define TSS_SEL    0x28u          /* GDT 索引 5 */
+#define TSS_SEL    0x30u          /* GDT 索引 6：0x28 已给内核数据段 */
 
 struct ai_tss {
     uint32_t reserved0;

@@ -20,22 +20,27 @@ struct gdtr {
     uint64_t base;
 } __attribute__((packed));
 
-/* 0x10 必须是 DPL3 数据段：sysretq 返回 ring3 时 CPU 用 IA32_STAR
-   [47:32]=0x08 直接构造 SS=0x13（不查 GDT，缓存 DPL=3）；此后 ring3 被
-   中断时 CPU 把 SS=0x13 压入中断帧，iretq 返回时会重新从 GDT 读 0x10 项。
-   若该项是 DPL0，CPL=3 加载它就 #GP(0x10)：实机表现为 gguf_infer 跑完
-   GGML 标量自测、一旦开始 malloc/sbrk syscall 就内核态 vector 13 停机。
-   CPL=0 加载 DPL3 数据段合法（CPL<=DPL），内核 DS/SS/ES/FS/GS 仍可用。 */
+/* GDT 布局约束（由 SYSCALL/SYSRET 与 iretq 的段语义共同决定）：
+   - SYSRET 到 64 位用户态：CS=STAR[63:48]+16=0x1b，SS=STAR[63:48]+8=0x13。
+     QEMU/硬件给 SS=0x13 合成 DPL3 缓存，不查 GDT；但之后 ring3 被中断、
+     iretq 返回时会重新从 GDT[0x13>>3=2] 即 0x10 项加载，因此它必须是
+     DPL3 数据段，否则 #GP(0x10)：gguf_infer 打印完标量自测、一进 syscall
+     密集的量化自测就内核态 vector 13 停机。
+   - 但 SS 段加载要求 DPL==CPL（DS/ES/FS/GS 才是 DPL>=CPL），CPL0 不能把
+     DPL3 的 0x10 装进 SS，否则开机 load_gdt 就 #GP(0x10)->#DF->Triple fault。
+     故内核数据段另放 0x28（DPL0），load_gdt 用 0x28 装 DS/SS/ES/FS/GS。
+   - SYSCALL 进入内核时 CS=STAR[47:32]=0x08，SS=0x10 由硬件合成 DPL0
+     平坦段（64 位模式不查 GDT），与 GDT[2] 内容无关。 */
 static uint64_t g_gdt[] __attribute__((aligned(16))) = {
     0x0000000000000000ULL,          /* 0x00 null */
     0x00af9a000000ffffULL,          /* 0x08 ring0 64-bit code */
-    0x00cff2000000ffffULL,          /* 0x10 64-bit data，DPL3（见下） */
-    0x00affa000000ffffULL,          /* 0x18 ring3 64-bit code */
-    0x00cff2000000ffffULL,          /* 0x20 ring3 64-bit data */
-    0x0000000000000000ULL,          /* 0x28 TSS 描述符低 8 字节（proc_hw 填） */
-    0x0000000000000000ULL           /* 0x30 TSS 描述符高 8 字节 */
+    0x00cff2000000ffffULL,          /* 0x10 DPL3 data（sysret SS=0x13 / iretq） */
+    0x00affa000000ffffULL,          /* 0x18 ring3 64-bit code (0x1b) */
+    0x00cff2000000ffffULL,          /* 0x20 ring3 64-bit data (0x23) */
+    0x00cf92000000ffffULL,          /* 0x28 ring0 DPL0 data（内核 DS/SS/...） */
+    0x0000000000000000ULL,          /* 0x30 TSS 描述符低 8 字节（proc_hw 填） */
+    0x0000000000000000ULL           /* 0x38 TSS 描述符高 8 字节 */
 };
-
 void syscall_init(void);
 
 static void load_gdt(void)
@@ -48,7 +53,7 @@ static void load_gdt(void)
         "pushq %%rax\n\t"
         "lretq\n\t"
         "1:\n\t"
-        "movl $0x10, %%eax\n\t"
+        "movl $0x28, %%eax\n\t"
         "movl %%eax, %%ds\n\t"
         "movl %%eax, %%es\n\t"
         "movl %%eax, %%ss\n\t"
@@ -60,8 +65,8 @@ static void load_gdt(void)
 /* 装载 64 位 TSS 描述符（16 字节占 GDT 两项）并重装 GDTR */
 void gdt_set_tss(uint64_t lo, uint64_t hi)
 {
-    g_gdt[5] = lo;
-    g_gdt[6] = hi;
+    g_gdt[6] = lo;
+    g_gdt[7] = hi;
     load_gdt();
 }
 
