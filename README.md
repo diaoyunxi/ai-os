@@ -245,8 +245,21 @@ cr3 的页表后 `invlpg` 每页并重载 cr3 全量刷 TLB，`inc==0` 则立即
 模型是无 attention 的单向量结构，故没有 KV cache；验证的是解码循环、
 采样器与停止条件这一层。
 
+**P8：attention + KV cache 的单层 Transformer 解码**。P7 是无 attention
+的单向量模型；P8 新增 `user/transformer_infer.c` 与
+`tools/make_tf_gguf.py` 生成的 8 张量真实 GGUF 模型（dim=64、4 heads）：
+`RMSNorm → Wq/Wk/Wv → 逐步增长的 KV cache → 多头 softmax attention
+→ Wo → 残差 → RMSNorm → 输出投影`，跑到 EOS 共 6 步。GGUF 解析同时扩展
+到 `ARRAY` 类型，读出 `tokenizer.ggml.tokens` 的 STRING 数组，实现
+最长匹配 encode / decode roundtrip；另实现 `temperature + top-p` 确定性
+采样器（LCG），与独立 Python 采样结果逐项比对。
+参考逐步 logits / token 序列 / 采样结果 / 编码期望全部由独立 Python
+double 重算给出（`user/tf_ref.h`），`make test-transformer` 宿主回归
+96/96，CI 把 tokenizer、采样器、96 个 logits、KV cache 长度、
+精确 6 步序列升为实机硬断言。
+
 **仍未完成**：llama.cpp/ggml-base 其余本体（计算图/后端/GGUF 加载器）编译、
-tokenizer/KV cache/attention 层、top-p/温度等多策略采样器、mmap 的按需分页（当前是一次性读入物理页）、
+多层 Transformer / RoPE / FFN-SwiGLU / 完整 BPE tokenizer、mmap 的按需分页（当前是一次性读入物理页）、
 多核/真线程/futex、完整 libstdc++ 与异常、任意 GGUF 模型加载
 （仅支持 ai-tiny 架构与 U32/STR KV 类型）。
 

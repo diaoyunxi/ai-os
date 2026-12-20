@@ -253,6 +253,15 @@ test-step-infer:
 	$(BUILD)/test_step_infer $(BUILD)/tiny_q6_steps.gguf
 	$(GIT) diff --exit-code -- user/step_ref.h
 
+# P8：attention + KV cache 单层 Transformer 解码 / tokenizer / 采样器
+test-transformer:
+	$(PYTHON) tools/make_tf_gguf.py
+	$(CC) -O2 -std=gnu11 -I include -I user \
+		tools/test_transformer_host.c user/transformer_infer.c \
+		-o $(BUILD)/test_transformer -lm
+	$(BUILD)/test_transformer $(BUILD)/tiny_tf.gguf
+	$(GIT) diff --exit-code -- user/tf_ref.h
+
 # ggml-cpu 上游 vec_dot：27 个量化点积算子（未修改上游 quants.c）宿主数值回归
 # 期望值由 ggml-quants.c 的 dequantize_row_* 反量化 + double 独立累加得出
 test-ggml-vecdot:

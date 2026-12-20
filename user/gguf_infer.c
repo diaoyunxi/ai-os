@@ -7,6 +7,7 @@ int ai_ggml_upstream_selftest(char *report, size_t cap);
 int ggml_vecdot_selftest(int verbose);
 int ai_quant_infer_run(const char *path, char *report, size_t cap);
 int ai_step_infer_run(const char *path, char *report, size_t cap);
+int ai_transformer_run(const char *path, char *report, size_t cap);
 int main(void)
 {
     static char report[8192];
@@ -39,6 +40,14 @@ int main(void)
         int st = ai_step_infer_run(spaths[i], report, sizeof(report));
         printf("%s", report);
         if (st >= 0) break;
+    }
+    /* P8：attention + KV cache 单层 Transformer / tokenizer / 采样器 */
+    static const char *tpaths[] = { "1:/TINY_TF.GGUF", "0:/TINY_TF.GGUF",
+                                    "2:/TINY_TF.GGUF", 0 };
+    for (int i = 0; tpaths[i]; ++i) {
+        int tt = ai_transformer_run(tpaths[i], report, sizeof(report));
+        printf("%s", report);
+        if (tt >= 0) break;
     }
     static const char *paths[] = { "1:/TINY.GGUF", "0:/TINY.GGUF", "2:/TINY.GGUF", 0 };
     for (int i = 0; paths[i]; ++i) {
