@@ -213,6 +213,7 @@ jobs:
             echo "::notice::QEMU rc=$QRC serial=$(wc -c < build/serial.log)B debugcon=$(wc -c < build/debugcon.log)B stderr=$(wc -c < build/qemu.err)B"
             echo "::notice::qemu.err: $(tr '\n' '|' < build/qemu.err)"
             echo "::notice::exceptions: $(grep -E 'check_exception|#GP|#PF|#UD|Triple' build/qemu_int.log | tail -12 | tr '\n' '|')"
+            echo "::notice::sbrk lines: $(grep -a 'sbrk' build/serial.log | tail -12 | tr '\n' '|')"
             echo "::notice::probe lines: $(grep -aiE 'gguf|ggml|scalar|upstream|infer|token|pid=3|exit\(|open|read' build/debugcon.log build/serial.log | tail -40 | tr '\n' '|')"
             if (( QRC != 124 )); then
               echo "::warning::QEMU exited with rc=$QRC before timeout (no-reboot or firmware exit)"
