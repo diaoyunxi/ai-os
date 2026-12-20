@@ -335,8 +335,15 @@ uint64_t proc_sys_sbrk(int64_t inc)
            只有真正的用户页才算已映射，其余要由 vm_map 覆盖/展开。 */
         if (vm_lookup(p->vm, page, (uint64_t *)0, &f) == 0 && (f & VM_U)) continue;
         void *pa = pmm_alloc(1);
-        if (!pa) break;
+        if (!pa) {
+            console_puts("sbrk: pmm_alloc failed va="); console_put_hex(page);
+            console_puts(" free="); console_put_u64(pmm_free_count());
+            console_puts("\n");
+            break;
+        }
         if (vm_map(p->vm, page, (uint64_t)(uintptr_t)pa, VM_U | VM_W)) {
+            console_puts("sbrk: vm_map failed va="); console_put_hex(page);
+            console_puts("\n");
             pmm_free(pa, 1);
             break;
         }
