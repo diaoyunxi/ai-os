@@ -48,6 +48,7 @@ int main(void)
     for (int i = 0; qpaths[i]; ++i) {
         int qt = ai_quant_infer_run(qpaths[i], report, sizeof(report));
         printf("%s", report);
+        printf("quant probe: rc=%d path=%s\n", qt, qpaths[i]);
         if (qt >= 0) break;
     }
     /* P7：多步自回归 decode（greedy 采样器 + EOS 停止 + 逐步 logits 比对） */

@@ -69,22 +69,22 @@ int ai_quant_infer_run(const char *path, char *report, size_t cap)
 
     FILE *f = fopen(path, "rb");
     if (!f) { REPORT("quant: open failed: %s\n", path); return -1; }
-    if (fseek(f, 0, SEEK_END)) { fclose(f); return -2; }
+    if (fseek(f, 0, SEEK_END)) { REPORT("quant: fseek failed\n"); fclose(f); return -2; }
     long fsz = ftell(f);
-    if (fsz <= 0 || fsz > (long)(1ULL << 31)) { fclose(f); return -3; }
+    if (fsz <= 0 || fsz > (long)(1ULL << 31)) { REPORT("quant: bad file size %ld\n", fsz); fclose(f); return -3; }
     fseek(f, 0, SEEK_SET);
     uint8_t *buf = (uint8_t *)malloc((size_t)fsz);
-    if (!buf) { fclose(f); return -4; }
+    if (!buf) { REPORT("quant: malloc(%ld) failed\n", fsz); fclose(f); return -4; }
     size_t got = fread(buf, 1, (size_t)fsz, f);
     fclose(f);
-    if (got != (size_t)fsz) { free(buf); return -5; }
+    if (got != (size_t)fsz) { REPORT("quant: short read %zu/%ld\n", got, fsz); free(buf); return -5; }
 
     uint64_t size = (uint64_t)fsz, pos = 0;
-    if (size < 24 || rd32(buf) != 0x46554747u) { free(buf); return -6; }
+    if (size < 24 || rd32(buf) != 0x46554747u) { REPORT("quant: bad GGUF magic\n"); free(buf); return -6; }
     uint32_t ver = rd32(buf + 4);
     uint64_t nt = rd64(buf + 8), nkv = rd64(buf + 16);
     pos = 24;
-    if (ver != 3 || nt > TENSOR_MAX || nkv > 256) { free(buf); return -7; }
+    if (ver != 3 || nt > TENSOR_MAX || nkv > 256) { REPORT("quant: bad GGUF header\n"); free(buf); return -7; }
 
     uint32_t dim = 0, vocab = 0, prompt = 0;
     char wtype[64] = "";
@@ -145,7 +145,7 @@ int ai_quant_infer_run(const char *path, char *report, size_t cap)
     float *x = (float *)malloc((size_t)dim * sizeof(float));
     float *q8 = (float *)malloc((size_t)dim * sizeof(float));
     void *q8k = malloc(ggml_row_size(GGML_TYPE_Q8_K, dim));
-    if (!x || !q8 || !q8k) { free(x); free(q8); free(q8k); free(buf); return -20; }
+    if (!x || !q8 || !q8k) { REPORT("quant: scratch alloc failed\n"); free(x); free(q8); free(q8k); free(buf); return -20; }
     double ss = 0.0;
     for (uint32_t j = 0; j < dim; ++j) {
         float v = rdf32(eb + j * 4);
