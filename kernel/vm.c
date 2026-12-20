@@ -248,7 +248,14 @@ int vm_check_user(struct vm_space *s, uint64_t va, uint64_t len)
                 console_puts(" lr="); console_put_hex((uint64_t)(int64_t)lr);
                 console_puts(" f="); console_put_hex(f);
                 console_puts(" cr3="); console_put_hex(s->cr3);
-                console_puts("\n");
+                { uint32_t pdi = (uint32_t)(p >> 21); uint32_t pti = (uint32_t)((p >> 12) & 0x1ff);
+                  uint64_t pde = s->pd[pdi];
+                  console_puts(" pde="); console_put_hex(pde);
+                  if ((pde & PTE_P) && !(pde & PTE_PS)) {
+                      uint64_t *pt = (uint64_t *)(uintptr_t)(pde & PTE_ADDR);
+                      console_puts(" pte="); console_put_hex(pt[pti]);
+                  }
+                  console_puts("\n"); }
             }
             return -1;
         }
