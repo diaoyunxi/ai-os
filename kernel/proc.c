@@ -222,12 +222,19 @@ uint64_t sched_frame(uint64_t frame_rsp)
         /* PIT 也可能在 syscall 处理途中到达，此时中断帧落在 syscall 内核栈
            中部且 CS=0x08/SS=0x10。绝不能把它当成用户态挂起帧覆盖 saved，
            否则切回时 iretq 加载内核态 SS 会 #GP(0x10)；也不要在 syscall
-           未完成时就抢占。抢占只发生在返回 ring3 的边界。 */
-        if ((f->cs & 3) != 3) return 0;
-        memcopy(&g_cur->saved, f, sizeof(struct trap_frame));
-        g_cur->frame = frame_rsp;
-        if (g_cur->state == PROC_RUNNING && --g_cur->quantum > 0) return 0;
-        if (g_cur->state == PROC_RUNNING) g_cur->state = PROC_READY;
+           未完成时就抢占。抢占只发生在返回 ring3 的边界。
+           例外：EXIT/YIELD 后 proc_hw_idle_wait 在内核态 sti;hlt 等 IRQ0
+           切走，此时进程已是 ZOMBIE，若也 return 0 就会永远卡在 hlt 循环
+           （kernel main flow 再也不恢复，开机探针全部缺失、只剩中断日志刷屏）。
+           ZOMBIE 的帧无需保存，直接落到 pick_next 即可。 */
+        if ((f->cs & 3) != 3) {
+            if (g_cur->state != PROC_ZOMBIE) return 0;
+        } else {
+            memcopy(&g_cur->saved, f, sizeof(struct trap_frame));
+            g_cur->frame = frame_rsp;
+            if (g_cur->state == PROC_RUNNING && --g_cur->quantum > 0) return 0;
+            if (g_cur->state == PROC_RUNNING) g_cur->state = PROC_READY;
+        }
     }
     struct proc *next = pick_next();
     if (!next) {

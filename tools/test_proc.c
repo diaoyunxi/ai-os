@@ -298,6 +298,16 @@ int main(void)
     CHECK(proc_current() == probe_a && tfc->cs == PROC_CS3 &&
           tfc->ss == PROC_SS3 && (tfc->rflags & 0x200),
           "suspended frame survives syscall stack reuse (no #GP on iretq)");
+    /* EXIT 后 proc_hw_idle_wait 在内核态 sti;hlt 等 IRQ0：内核态中断帧
+       必须允许把 ZOMBIE 切走，否则永久卡在 hlt 循环 */
+    struct proc *z = proc_current();
+    struct trap_frame zf;
+    memset(&zf, 0, sizeof(zf));
+    zf.cs = 0x08; zf.ss = 0x10;
+    proc_exit_current(0);
+    uint64_t rz = sched_frame((uint64_t)(uintptr_t)&zf);
+    CHECK(rz != 0 && proc_current() != z,
+          "kernel-mode IRQ after EXIT still schedules the next process");
     /* syscall 处理途中的内核态 PIT 中断：帧 CS=0x08/SS=0x10，不得覆盖
        用户态 saved、也不得抢占，否则切回 iretq 触发 #GP(0x10) */
     struct trap_frame kframe;
