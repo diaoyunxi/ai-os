@@ -347,6 +347,12 @@ uint64_t proc_sys_sbrk(int64_t inc)
             pmm_free(pa, 1);
             break;
         }
+#if !defined(AI_PROC_HOST_TEST)
+        /* 修改的是「当前 cr3」的页表：必须刷 TLB，否则 CPU 仍用展开大页时
+           缓存的 supervisor/旧条目，页表已指向可写用户页也照样 #PF。
+           进程加载阶段靠之后的 CR3 切换刷新，所以只有运行时扩堆会暴露。 */
+        __asm__ volatile("invlpg (%0)" : : "r"(page) : "memory");
+#endif
     }
     p->brk = end;
     return old;
