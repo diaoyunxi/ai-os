@@ -37,9 +37,7 @@ int ai_ggml_base_run(char *report, size_t cap)
             if (used + (size_t)k + 1 < cap) strcat(report, line); } } while (0)
     if (report && cap) report[0] = 0;
     checks = fails = 0;
-    printf("ggml base diag: tables init start\n");
     ai_ggml_vecdot_tables_init();
-    printf("ggml base diag: tables init done\n");
 
     /* ---- 1) 上游本体元数据 ---- */
     CHECK(ggml_type_size(GGML_TYPE_F32) == 4, "ggml_type_size(F32)");
@@ -56,9 +54,7 @@ int ai_ggml_base_run(char *report, size_t cap)
     ip.mem_size = 512 * 1024;
     ip.mem_buffer = (void *)0;
     ip.no_alloc = false;
-    printf("ggml base diag: ggml_init start\n");
     struct ggml_context *ctx = ggml_init(ip);
-    printf("ggml base diag: ggml_init done\n");
     CHECK(ctx != (struct ggml_context *)0, "ggml_init");
     if (!ctx) { REPORT("base: ggml_init failed\n"); return -1; }
     struct ggml_tensor *a = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, 64, 16);
@@ -83,7 +79,6 @@ int ai_ggml_base_run(char *report, size_t cap)
            nn, (int)c->op, (long long)c->ne[0], (long long)c->ne[1],
            (size_t)ggml_nbytes(a));
 
-    printf("ggml base diag: cgraph done\n");
     /* ---- 3) 上游 ggml_quantize_chunk 真实量化入口 ---- */
     float x[AI_BASE_REF_N];
     for (int j = 0; j < AI_BASE_REF_N; ++j) x[j] = ai_base_ref_x[j];
@@ -102,7 +97,6 @@ int ai_ggml_base_run(char *report, size_t cap)
     }
     REPORT("base quantize_chunk: %zu bytes, byte-diff=%d\n", (size_t)qn, qdiff);
 
-    printf("ggml base diag: quantize done\n");
     /* ---- 4) 上游点积算子 ---- */
     void *q8 = malloc(ggml_row_size(GGML_TYPE_Q8_0, AI_BASE_REF_N));
     if (!q8) { REPORT("base: q8 alloc failed\n"); ggml_free(ctx); return -2; }
@@ -117,7 +111,6 @@ int ai_ggml_base_run(char *report, size_t cap)
     free(q8);
     ggml_free(ctx);
 
-    printf("ggml base diag: vec_dot done\n");
     printf("ggml upstream base: %s (%d checks, %d failures)\n",
            fails ? "FAIL" : "PASS", checks, fails);
     printf("AI OS ggml-base: upstream ggml.c + alloc + backend %s\n",

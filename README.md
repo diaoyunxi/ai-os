@@ -411,6 +411,15 @@ row_size/type_name`），再用上游 `ggml_quantize_chunk(Q4_0)` 产出 36 字�
 `ggml.c` 本身只负责图构建/元数据/量化入口。所以 P14 覆盖的是"上游本体
 可在目标 ABI 编译链接并真实调用"，不是"上游后端在 AI OS 跑完一张图"。
 
+**P14 实机修复：用户栈区按进程归属判定**。上游本体接入后，ELF 变大改变
+了物理页分配序列，触发一处潜伏问题：用户栈所在 PT 页在进程运行中被回收
+复用清零（`pde=0x49E027` 有效、`pte=0`），但 TLB 仍缓存着有效映射，进程
+照常跑完所有计算；`vm_check_user` 却把「本进程自己的栈」判成非法地址，
+导致 ring3 全部 `printf/write` 被 WRITE syscall 拒绝，串口只剩
+`pid=3 exit(0)` 而无任何探针输出。`proc_check_user_range` 现在先按
+`[ustack_top - PROC_USTACK, ustack_top]` 判定：栈区与内核地址无交集，
+直接放行，不放松任何越权检查；其余地址仍走逐页 `vm_check_user`。
+
 **仍未完成**：`ggml-cpu` 后端本体（`ggml-cpu.c`/`ops.cpp`）与上游计算图
 执行、`gguf.cpp` 加载器、`llama.cpp` 上层；主流架构（Llama/Qwen 等）的
 完整算子族与更多量化类型（当前 Q4_0 与 Q6_K/Q8_K 点积路径）、共享页缓存

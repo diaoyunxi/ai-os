@@ -1,7 +1,6 @@
 /* AI OS 用户态推理探针：从第二块盘的模型卷读 tiny.gguf 并出第一个 token */
 #include <stdio.h>
 #include <string.h>
-#include <unistd.h>
 #include "infer_core.h"
 int ai_ggml_scalar_selftest(char *report, size_t cap);
 int ai_ggml_upstream_selftest(char *report, size_t cap);
@@ -18,9 +17,6 @@ int ai_ggml_base_run(char *report, size_t cap);
 int main(void)
 {
     static char report[8192];
-    printf("ggml base diag: main entered\n");
-    { const char m[] = "ggml base diag: raw write ok\n";
-      (void)write(1, m, sizeof(m) - 1); }
     /* P3：ggml 风格标量算子自测（同一份源码在宿主与 ring3 都跑） */
     static char oprep[2048];
     int nops = ai_ggml_scalar_selftest(oprep, sizeof(oprep));

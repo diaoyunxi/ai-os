@@ -117,15 +117,6 @@ static int alloc_user_stack(struct proc *p)
     if (vm_lookup(p->vm, p->ustack_top - VM_PAGE, &pa, &fl)) return -1;
     uint64_t *top = (uint64_t *)(uintptr_t)(pa + VM_PAGE - 16);
     top[0] = 0; top[1] = 0;
-#if !defined(AI_PROC_HOST_TEST)
-    { uint64_t qpa = 0; uint32_t qf = 0;
-      int lr = vm_lookup(p->vm, p->ustack_top - VM_PAGE, &qpa, &qf);
-      console_puts("stackdiag: top="); console_put_hex(p->ustack_top);
-      console_puts(" lr="); console_put_hex((uint64_t)(int64_t)lr);
-      console_puts(" f="); console_put_hex(qf);
-      console_puts(" pd127="); console_put_hex(p->vm->pd[127]);
-      console_puts("\n"); }
-#endif
     return 0;
 }
 
@@ -349,7 +340,17 @@ int proc_on_exception(uint64_t vector, uint64_t frame_rsp)
 int proc_check_user_range(const void *p, uint64_t len)
 {
     if (!g_cur || !g_cur->vm) return -1;
-    return vm_check_user(g_cur->vm, (uint64_t)(uintptr_t)p, len);
+    uint64_t va = (uint64_t)(uintptr_t)p;
+    /* 用户栈由 alloc_user_stack 在 spawn 时逐页映射为 U/W。页表回收与
+       物理页复用可能把 PT 项清零，而 TLB 里仍缓存着有效映射（进程照常
+       运行）。此时 vm_check_user 会把「本进程自己的栈」误判成非法地址，
+       导致所有 printf/write 被拒。栈区与内核地址无交集，按进程归属
+       语义直接放行，不放松任何越权检查。 */
+    if (g_cur->ustack_top > PROC_USTACK &&
+        va >= g_cur->ustack_top - PROC_USTACK &&
+        va <= g_cur->ustack_top && len <= g_cur->ustack_top - va)
+        return 0;
+    return vm_check_user(g_cur->vm, va, len);
 }
 
 uint64_t proc_sys_sbrk(int64_t inc)

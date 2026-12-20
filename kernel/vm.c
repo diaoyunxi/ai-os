@@ -235,30 +235,11 @@ int vm_check_user(struct vm_space *s, uint64_t va, uint64_t len)
 {
     if (!s || len == 0) return 0;
     if (va > ~0ULL - len) return -1;
-    uint64_t end = va + len;
-    for (uint64_t p = va & ~0xfffULL; p < end; p += VM_PAGE) {
+    uint64_t p0 = va & ~0xfffULL;
+    uint64_t end = ((va + len + 0xfff) & ~0xfffULL);
+    for (uint64_t p = p0; p < end; p += VM_PAGE) {
         uint32_t f = 0;
-        int lr = vm_lookup(s, p, (uint64_t *)0, &f);
-        if (lr || !(f & VM_U)) {
-            extern void console_puts(const char *);
-            extern void console_put_hex(uint64_t);
-            static int diag;
-            if (diag++ < 4) {
-                console_puts("vm_check_user FAIL va="); console_put_hex(p);
-                console_puts(" lr="); console_put_hex((uint64_t)(int64_t)lr);
-                console_puts(" f="); console_put_hex(f);
-                console_puts(" cr3="); console_put_hex(s->cr3);
-                { uint32_t pdi = (uint32_t)(p >> 21); uint32_t pti = (uint32_t)((p >> 12) & 0x1ff);
-                  uint64_t pde = s->pd[pdi];
-                  console_puts(" pde="); console_put_hex(pde);
-                  if ((pde & PTE_P) && !(pde & PTE_PS)) {
-                      uint64_t *pt = (uint64_t *)(uintptr_t)(pde & PTE_ADDR);
-                      console_puts(" pte="); console_put_hex(pt[pti]);
-                  }
-                  console_puts("\n"); }
-            }
-            return -1;
-        }
+        if (vm_lookup(s, p, (uint64_t *)0, &f) || !(f & VM_U)) return -1;
     }
     return 0;
 }

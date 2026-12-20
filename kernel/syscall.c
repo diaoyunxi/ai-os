@@ -47,12 +47,7 @@ uint64_t ai_syscall_handler(uint64_t num, uint64_t a1, uint64_t a2,
     switch (num) {
     case AI_SYS_WRITE:
         /* 拒绝用户传入内核地址 / 未映射页 / 其它进程的页 */
-        if (proc_check_user_range((const void *)(uintptr_t)a2, a3)) {
-            console_puts("write: rejected user range buf="); console_put_hex(a2);
-            console_puts(" len="); console_put_hex(a3);
-            console_puts("\n");
-            return (uint64_t)-1;
-        }
+        if (proc_check_user_range((const void *)(uintptr_t)a2, a3)) return (uint64_t)-1;
         console_serial_write((const char *)(uintptr_t)a2, a3);
         return a3;
     case AI_SYS_EXIT: {
