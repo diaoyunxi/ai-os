@@ -16,6 +16,7 @@
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
+#include <unistd.h>
 #include "ggml.h"
 #include "ggml-backend.h"
 
@@ -28,7 +29,7 @@ int fork(void) { return -1; }
 int execlp(const char *file, const char *arg, ...) { (void)file; (void)arg; return -1; }
 int prctl(int op, ...) { (void)op; return -1; }
 int waitpid(int pid, int *st, int opt) { (void)pid; (void)st; (void)opt; return -1; }
-long getline(char **line, size_t *cap, FILE *f)
+ssize_t getline(char **line, size_t *cap, FILE *f)
 { (void)line; (void)cap; (void)f; return -1; }
 
 /* --- ggml_aligned_malloc()：无 posix_memalign，用 malloc + 手工对齐 --- */

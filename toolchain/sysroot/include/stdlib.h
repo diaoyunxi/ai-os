@@ -8,6 +8,9 @@ void  *malloc(size_t n);
 void  *calloc(size_t n, size_t sz);
 void  *realloc(void *p, size_t n);
 void   free(void *p);
+/* ggml_aligned_malloc() 的 posix_memalign：sysroot malloc 天然 64 对齐，
+   由 user/ggml_base_compat.c 复用 malloc 实现。 */
+int    posix_memalign(void **out, size_t align, size_t size);
 void   abort(void) __attribute__((noreturn));
 void   exit(int status) __attribute__((noreturn));
 void   _Exit(int status) __attribute__((noreturn));

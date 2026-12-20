@@ -15,6 +15,11 @@ off_t   lseek(int fd, off_t off, int whence);
 void   *sbrk(intptr_t inc);
 pid_t   getpid(void);
 int     isatty(int fd);
+/* 上游 ggml.c 调试反追踪路径的 POSIX 声明；AI OS 无进程概念，
+   由 user/ggml_base_compat.c 提供如实失败的实现。 */
+int     pipe(int fds[2]);
+int     fork(void);
+int     execlp(const char *file, const char *arg, ...);
 unsigned int sleep(unsigned int sec);
 int     usleep(unsigned long usec);
 int     access(const char *path, int mode);
