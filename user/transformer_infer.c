@@ -232,7 +232,7 @@ int ai_transformer_run(const char *path, char *report, size_t cap)
             } else { free(buf); return -15; }
         } else { free(buf); return -16; }
     }
-    struct tinfo ts[TENSOR_MAX];
+    static struct tinfo ts[TENSOR_MAX];
     memset(ts, 0, sizeof(ts));
     for (uint64_t i = 0; i < nt; ++i) {
         if (read_str(buf, size, &pos, ts[i].name, sizeof(ts[i].name))) { free(buf); return -17; }
@@ -275,8 +275,9 @@ int ai_transformer_run(const char *path, char *report, size_t cap)
 
     /* ---- tokenizer 自测：GGUF tokenizer.ggml.tokens 的 encode/decode roundtrip ---- */
     static const char text[] = "ai os";
-    int enc[32], nenc = tokenizer_encode(text, enc, 32);
-    char back[64];
+    static int enc[32];
+    int nenc = tokenizer_encode(text, enc, 32);
+    static char back[64];
     int nback = nenc > 0 ? tokenizer_decode(enc, nenc, back, sizeof(back)) : -1;
     int tok_ok = (nenc == AI_TF_REF_ENC_LEN && nback == (int)strlen(text) &&
                   !strcmp(back, text));
@@ -286,7 +287,7 @@ int ai_transformer_run(const char *path, char *report, size_t cap)
            tok_ok ? "PASS" : "FAIL", nenc);
 
     /* ---- 采样器自测：与独立 Python 采样结果逐项比对 ---- */
-    float slog[AI_TF_REF_VOCAB];
+    static float slog[AI_TF_REF_VOCAB];
     for (int i = 0; i < AI_TF_REF_VOCAB; ++i)
         slog[i] = (float)ai_tf_sampler_logits[i];
     int samp_ok = 0;
@@ -303,9 +304,9 @@ int ai_transformer_run(const char *path, char *report, size_t cap)
     /* ---- attention + KV cache decode ---- */
     static float kc[AI_TF_REF_MAX_STEPS][AI_TF_REF_DIM];
     static float vc[AI_TF_REF_MAX_STEPS][AI_TF_REF_DIM];
-    float x[AI_TF_REF_DIM], q[AI_TF_REF_DIM], k[AI_TF_REF_DIM], v[AI_TF_REF_DIM];
-    float o[AI_TF_REF_DIM], a[AI_TF_REF_DIM], h[AI_TF_REF_DIM], hn[AI_TF_REF_DIM];
-    double sc[AI_TF_REF_MAX_STEPS];
+    static float x[AI_TF_REF_DIM], q[AI_TF_REF_DIM], k[AI_TF_REF_DIM], v[AI_TF_REF_DIM];
+    static float o[AI_TF_REF_DIM], a[AI_TF_REF_DIM], h[AI_TF_REF_DIM], hn[AI_TF_REF_DIM];
+    static double sc[AI_TF_REF_MAX_STEPS];
     int tok = (int)prompt, nstep = 0, matched = 0, nlogits = 0;
 
     while (nstep < (int)max_steps) {

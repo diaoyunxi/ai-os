@@ -16,7 +16,10 @@
 #define PROC_NAME       32
 #define PROC_QUANTUM    5          /* 100Hz PIT -> 50ms 时间片 */
 #define PROC_KSTACK     (4 * VM_PAGE)
-#define PROC_USTACK     (4 * VM_PAGE)
+/* 64 KiB：P8 的 attention/GGUF 调用链带 5.6 KiB tinfo[] + 多个 4 KiB
+   printf/vsnprintf 缓冲，16 KiB 会向下溢出到 0x0FFFC000 之下触发 #PF
+   （实机 fault_addr=0x0FFFBAF8，rip 落在 vsnprintf 的栈探测指令）。 */
+#define PROC_USTACK     (16 * VM_PAGE)
 #define PROC_USTACK_TOP 0x10000000ULL   /* 256MiB，落在私有 PD 内 */
 #define PROC_CS3        0x1bULL
 #define PROC_SS3        0x13ULL   /* 与 sysretq 的 SS 一致；GDT[2] 为 DPL3，见 kmain.c */
