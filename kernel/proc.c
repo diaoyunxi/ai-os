@@ -334,6 +334,7 @@ uint64_t proc_sys_sbrk(int64_t inc)
     struct proc *p = g_cur;
     if (!p) return 0;
     uint64_t old = p->brk;
+    if (inc == 0) return old;   /* 纯查询 break：不映射、不刷 TLB */
     int64_t target = (int64_t)old + inc;
     if (target < (int64_t)p->brk_start) target = (int64_t)p->brk_start;
     uint64_t end = ((uint64_t)target + 0xfff) & ~0xfffULL;
