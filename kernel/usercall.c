@@ -202,6 +202,16 @@ int usercall_page_fault(uint64_t addr)
 {
     struct proc *p = proc_current();
     if (!p || !p->vm) return 0;
+#if !defined(AI_USRCALL_HOST_TEST)
+    /* 关键：进程 cr3 下，用户 ELF 的只读代码页可能正好落在 pmm_alloc 即将
+       清零的恒等映射 VA 上（例如物理页 0x400000 被分配到，而 VA 0x400000
+       是 R-X 用户代码页）；CR0.WP=1 时 supervisor 写只读用户页会 #PF，
+       内核态异常直接停机 —— 实机第二次补页就停在这里（cr2=0x400000）。
+       补页全程在内核 cr3 下做：0..1GiB 恒等映射全是 RW supervisor，
+       绝不撞用户页；返回前再恢复进程 cr3 并全量刷 TLB。 */
+    vm_activate(vm_kernel_cr3());
+#endif
+    int rc = 0;
     uint64_t va = addr & ~(uint64_t)(VM_PAGE - 1);
     for (int i = 0; i < UMAP_MAX; ++i) {
         struct umap *m = &g_maps[i];
@@ -209,7 +219,7 @@ int usercall_page_fault(uint64_t addr)
         if (va < m->addr || va >= m->addr + m->len) continue;
         uint32_t fl = 0;
         if (vm_lookup(p->vm, va, (uint64_t *)0, &fl) == 0 && (fl & VM_U))
-            return 0;                    /* 已驻留却仍 #PF：真的权限/写错误 */
+            goto done;                   /* 已驻留却仍 #PF：真的权限/写错误 */
         console_puts("usercall: demand fault "); console_put_hex(va);
         console_puts("\n");
         uint64_t k0 = (va - m->addr) / VM_PAGE;
@@ -237,23 +247,22 @@ int usercall_page_fault(uint64_t addr)
             if (vm_map(p->vm, v, (uint64_t)(uintptr_t)pa, m->flags)) {
                 pmm_free(pa, 1); break;
             }
-#if !defined(AI_USRCALL_HOST_TEST)
-            __asm__ volatile("invlpg (%0)" : : "r"(v) : "memory");
-#endif
             ++done;
         }
-        if (!done) return 0;            /* 一页都没补上：真错误 */
-#if !defined(AI_USRCALL_HOST_TEST)
-        vm_activate(p->vm->cr3);       /* PD 大页展开后全量刷 paging cache */
-#endif
+        if (!done) goto done;            /* 一页都没补上：真错误 */
         g_faults += done;
         console_puts("usercall: demand page "); console_put_hex(va);
         console_puts(" off="); console_put_hex(m->file_off + k0 * VM_PAGE);
         console_puts(" x"); console_put_u64(done);
         console_puts("\n");
-        return 1;
+        rc = 1;
+        goto done;
     }
-    return 0;
+done:
+#if !defined(AI_USRCALL_HOST_TEST)
+    vm_activate(p->vm->cr3);       /* PD 大页展开后全量刷 paging cache */
+#endif
+    return rc;
 }
 
 /* 诊断/回归：成功缺页次数、某 VMA 已驻留的物理页地址（0 表示未驻留） */
