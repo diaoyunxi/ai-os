@@ -157,7 +157,7 @@ int ai_llama_run(const char *path, char *report, size_t cap)
         } else if (vt == 8) {
             char val[128];
             if (read_str(buf, size, &pos, val, sizeof(val))) { free(buf); return -11; }
-        } else if (vt == 10) {                 /* GGUF_TYPE_FLOAT32 */
+        } else if (vt == 6) {                  /* GGUF_TYPE_FLOAT32 */
             if (pos + 4 > size) { free(buf); return -12; }
             uint32_t u = rd32(buf + pos); pos += 4;
             memcpy(&rope_theta, &u, 4);

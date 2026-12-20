@@ -301,10 +301,31 @@ usercall_page_fault` 分配一页、`fs_pread` 按偏移回填、`vm_map` 挂页
 `gguf_infer.elf`，CI 断言 `AI OS demand paging: PASS` 且至少 3 次
 `usercall: demand page`。物理占用从此只随实际访问过的页增长。
 
+**P11：通用 GGUF 加载器 + 元数据驱动推理**。新增 `user/gguf_loader.c`：
+支持 GGUF v2/v3、全部 13 种 KV value type（含 ARRAY of STRING / U32、
+BOOL/I8/U8/I16/U16/I32/U64/I64/F64）、任意张量维度与类型记录、
+`general.alignment`（默认 32）、按类型精确计算张量字节数并逐项越界校验，
+未知类型如实返回 0 而不猜块布局。整个文件用只读 MAP_PRIVATE mmap，
+正好接上 P10 的按需分页——解析 header 只碰前几页，权重页读到才补页。
+
+`user/llama_generic.c` 把推理从硬编码常量里彻底解放：dim/n_head/n_layer/
+n_ff/vocab/rope_theta/prompt/eos/max_steps 全部从 KV 读出，中间缓冲与
+KV cache 按维度 malloc，权重按张量名查表。同一份代码跑两份不同规格模型
+（A: 64/4头/2层/ff96/vocab16/θ10000；B: 48/3头/3层/ff64/vocab20/θ500），
+各有独立 Python double 逐层参考，实机分别 80/80 与 100/100 逐步 logits
+比对通过。`make test-gguf-loader` 用一个**完全独立的 Python 解析器**重新
+解析全部 7 个现有 GGUF 文件（89 张量、79 KV），与加载器逐项交叉验证
+506 项全过。
+
+顺带修了 P9 模型生成器的一处规范偏差：`ai.rope_theta` 误写成
+GGUF KV 类型 10（UINT64，8 字节），正确是 6（FLOAT32，4 字节）；
+双方自洽时没暴露，独立解析器一读就错位。已同步改 `make_llama_gguf.py`
+与 `llama_infer.c`，P9 回归仍 80/80 不变。
+
 **仍未完成**：llama.cpp/ggml-base 其余本体（计算图/后端/GGUF 加载器）编译、
-任意层数/维度与主流架构（Llama/Qwen 等）的通用 GGUF 模型加载
-（当前仅 ai-tiny 系列，KV 支持 U32/STR/FLOAT32/ARRAY）、完整 BPE tokenizer、
-共享页缓存与写回（mmap 现为私有只读按需分页）、多核/真线程/futex、
+主流架构（Llama/Qwen 等）的算子族与张量命名、量化权重（当前加载器能解析
+张量 info 但推理仍只吃 F32）、共享页缓存与写回（mmap 现为私有只读按需分页）、
+完整 BPE tokenizer、多核/真线程/futex、
 完整 libstdc++ 与异常。
 
 ## AI Shell（仿 zsh 的 aish）

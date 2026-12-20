@@ -10,6 +10,7 @@ int ai_step_infer_run(const char *path, char *report, size_t cap);
 int ai_transformer_run(const char *path, char *report, size_t cap);
 int ai_llama_run(const char *path, char *report, size_t cap);
 int ai_demand_probe(const char *path);
+int ai_llama_generic_run(const char *path, int spec, char *report, size_t cap);
 int main(void)
 {
     static char report[8192];
@@ -58,6 +59,19 @@ int main(void)
         int lt = ai_llama_run(lpaths[i], report, sizeof(report));
         printf("%s", report);
         if (lt >= 0) break;
+    }
+    /* P11：通用 GGUF 加载器 + 元数据驱动双规格 Llama 推理 */
+    static const char *ga[] = { "1:/TINY_LLA.GGUF", "0:/TINY_LLA.GGUF", 0 };
+    static const char *gb[] = { "1:/TINY_LLB.GGUF", "0:/TINY_LLB.GGUF", 0 };
+    for (int i = 0; ga[i]; ++i) {
+        int gt = ai_llama_generic_run(ga[i], 0, report, sizeof(report));
+        printf("%s", report);
+        if (gt >= 0) break;
+    }
+    for (int i = 0; gb[i]; ++i) {
+        int gt = ai_llama_generic_run(gb[i], 1, report, sizeof(report));
+        printf("%s", report);
+        if (gt >= 0) break;
     }
     /* P10：ring3 侧 mmap 按需分页探针（跨 3 页 + 文件偏移 + fd 生命周期） */
     static const char *dpaths[] = { "1:/TINY_LL.GGUF", "0:/TINY_LL.GGUF",

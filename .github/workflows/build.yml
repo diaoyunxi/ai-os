@@ -49,7 +49,7 @@ jobs:
           echo "::notice::entries: ELF=$(readelf -h build/bootx64.so | grep 'Entry point') PE=$(objdump -f build/BOOTX64.EFI | grep -i 'start address')"
           echo "::notice::PE sections: $(objdump -h build/BOOTX64.EFI | grep -E '^ *[0-9]+ ' | tr '\n' '|')"
           for t in test-net test-wifi test-wifi-flow test-fs test-shell \
-                   test-persist test-proc test-pmm test-vm-fallback test-lfn test-gs test-libm test-ggml-scalar test-ggml-upstream test-ggml-vecdot test-quant-infer test-step-infer test-transformer test-llama test-demand-probe test-freestanding-math test-heap test-usercall test-gguf test-efi; do
+                   test-persist test-proc test-pmm test-vm-fallback test-lfn test-gs test-libm test-ggml-scalar test-ggml-upstream test-ggml-vecdot test-quant-infer test-step-infer test-transformer test-llama test-llama-generic test-demand-probe test-freestanding-math test-heap test-usercall test-gguf test-efi test-gguf-loader; do
             echo "::group::$t"
             if make "$t" > /tmp/mk.log 2>&1; then
               echo "::endgroup::"
@@ -71,7 +71,9 @@ jobs:
             --file /TINY_Q6.GGUF build/tiny_q6.gguf \
             --file /TINY_ST.GGUF build/tiny_q6_steps.gguf \
             --file /TINY_TF.GGUF build/tiny_tf.gguf \
-            --file /TINY_LL.GGUF build/tiny_llama.gguf
+            --file /TINY_LL.GGUF build/tiny_llama.gguf \
+            --file /TINY_LLA.GGUF build/tiny_llama_a.gguf \
+            --file /TINY_LLB.GGUF build/tiny_llama_b.gguf
           sgdisk -v build/model.img | tail -2
           fsck.fat -n build/model.img 2>/dev/null || true
           python3 - <<'PY'
@@ -112,6 +114,8 @@ jobs:
             build/tiny_q6_steps.gguf
             build/tiny_tf.gguf
             build/tiny_llama.gguf
+            build/tiny_llama_a.gguf
+            build/tiny_llama_b.gguf
             assets/fb_preview.png
             kernel/font_data.c
 
@@ -274,6 +278,16 @@ jobs:
           check "AI OS llama tokens: 7 -> 11 -> 2 -> 8 -> 1"
           check "llama step 4: in=8 -> 1 (RoPE pos=4, kv_len=5"
           check "llama GGUF: ver=3 tensors=21 kv=11"
+          check "generic logits vs independent Python ref: PASS (80/80)"
+          grep -qF "generic logits vs independent Python ref: PASS (80/80)" build/smoke.log || \
+            { echo "::error::spec a generic inference logits mismatch"; exit 1; }
+          check "generic logits vs independent Python ref: PASS (100/100)"
+          grep -qF "generic logits vs independent Python ref: PASS (100/100)" build/smoke.log || \
+            { echo "::error::spec b generic inference logits mismatch"; exit 1; }
+          check "AI OS generic GGUF: PASS (spec a dim=64 layers=2 ff=96 vocab=16, 5 tokens)"
+          check "AI OS generic GGUF: PASS (spec b dim=48 layers=3 ff=64 vocab=20, 5 tokens)"
+          check "generic GGUF: ver=3 align=32 tensors=21 kv=21"
+          check "generic GGUF: ver=3 align=32 tensors=30 kv=21"
           check "AI OS demand paging: PASS (3 pages, file offset 4096"
           grep -qF "AI OS demand paging: PASS (3 pages, file offset 4096" build/smoke.log || \
             { echo "::error::ring3 demand paging probe did not pass on target"; exit 1; }

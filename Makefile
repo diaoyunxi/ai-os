@@ -267,6 +267,29 @@ test-freestanding-math:
 		-Wl,--allow-multiple-definition -o $(BUILD)/test_freestanding_math
 	$(BUILD)/test_freestanding_math
 
+# P11：通用加载器与独立 Python 解析器交叉验证（覆盖全部现有 GGUF 文件）
+test-gguf-loader:
+	$(PYTHON) tools/make_tiny_gguf.py >/dev/null
+	$(PYTHON) tools/make_tiny_gguf_q6k.py >/dev/null
+	$(PYTHON) tools/make_steps_gguf.py --emit-gguf >/dev/null 2>&1 || true
+	$(PYTHON) tools/make_tf_gguf.py >/dev/null 2>&1 || true
+	$(PYTHON) tools/make_llama_gguf.py >/dev/null 2>&1 || true
+	$(PYTHON) tools/make_llama_specs.py >/dev/null 2>&1 || true
+	$(PYTHON) tools/gguf_expect.py
+	$(CC) -O2 -std=gnu11 -I include -I user -I $(BUILD) \
+		tools/test_gguf_loader_host.c user/gguf_loader.c \
+		-o $(BUILD)/test_gguf_loader
+	$(BUILD)/test_gguf_loader
+
+# P11：通用 GGUF 加载器 + 元数据驱动双规格 Llama 推理
+test-llama-generic:
+	$(PYTHON) tools/make_llama_specs.py
+	$(CC) -O2 -std=gnu11 -I include -I user \
+		tools/test_llama_generic_host.c user/llama_generic.c user/gguf_loader.c \
+		-o $(BUILD)/test_llama_generic -lm
+	$(BUILD)/test_llama_generic $(BUILD)/tiny_llama_a.gguf $(BUILD)/tiny_llama_b.gguf
+	$(GIT) diff --exit-code -- user/llama_specs_ref.h
+
 # P10：ring3 侧按需分页探针（宿主用原生 mmap/read 验证偏移比对逻辑）
 test-demand-probe:
 	$(PYTHON) tools/make_llama_gguf.py

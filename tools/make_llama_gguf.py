@@ -31,7 +31,7 @@ MAX_STEPS, PROMPT, EOS = 6, 3, 1
 EPS = 1e-5
 ROPE_THETA = 10000.0
 GGUF_F32 = 0
-V_STR, V_U32, V_ARRAY, V_F32 = 8, 4, 9, 10
+V_STR, V_U32, V_ARRAY, V_F32 = 8, 4, 9, 6  # GGUF_TYPE_FLOAT32 = 6（10 是 UINT64）
 ALIGN = 32
 
 TOKENS = ['<pad>', '</s>', '<s>', 'a', 'b', ' ', 'ai', 'os',
