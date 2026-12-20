@@ -55,7 +55,8 @@ jobs:
               echo "::endgroup::"
             else
               echo "::error::make $t failed"
-              tail -12 /tmp/mk.log | while IFS= read -r l; do echo "::error::$l"; done
+              grep -aiE 'error:|fatal|FAIL|undefined reference|No such file|Permission denied' /tmp/mk.log | tail -30 | while IFS= read -r l; do echo "::error::$l"; done
+              tail -12 /tmp/mk.log | while IFS= read -r l; do echo "::error::tail: $l"; done
               echo "::endgroup::"
               exit 1
             fi
