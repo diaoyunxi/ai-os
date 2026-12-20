@@ -39,7 +39,7 @@ USER_CFLAGS   := -O2 -ffreestanding -fno-builtin -fno-pic -fno-pie \
 USER_CXXFLAGS := -std=c++17 -fno-exceptions -fno-rtti -nostdinc++ \
                  -I$(CROSS_SYSROOT)/usr/include/cxx
 
-.PHONY: all clean test-libm test-ggml-scalar test-ggml-upstream inspect cmake-kernel font cross-user test-net test-wifi test-wifi-flow test-fs test-shell test-persist test-proc test-usercall test-gguf test-ggml-vecdot
+.PHONY: all clean test-libm test-ggml-scalar test-ggml-upstream inspect cmake-kernel font cross-user test-net test-wifi test-wifi-flow test-fs test-shell test-persist test-proc test-usercall test-gguf test-ggml-vecdot test-quant-infer
 
 all: $(BUILD)/ai-os.img
 
@@ -210,6 +210,24 @@ test-ggml-upstream:
 		-o $(BUILD)/test_ggml_upstream
 	$(BUILD)/test_ggml_upstream
 	$(GIT) diff --exit-code -- user/ggml_upstream_ref.h
+
+# P6：上游 Q6_K x Q8_K 点积驱动的完整 GGUF 推理（宿主数值回归）
+# 权重由上游 quantize_row_q6_K_ref 生成，期望 logits 由独立 Python double 参考给出
+test-quant-infer:
+	$(CC) -O2 -std=gnu11 $(UPSTREAM_INC) \
+		tools/make_quant_blobs.c third_party/ggml/src/ggml-quants.c \
+		user/ggml_upstream_glue.c toolchain/sysroot/src/libm.c \
+		-o $(BUILD)/make_quant_blobs -lm
+	$(BUILD)/make_quant_blobs $(BUILD)/q6_blobs.bin 16 256 12345
+	$(PYTHON) tools/make_tiny_gguf_q6k.py
+	$(CC) -O2 -std=gnu11 -DGGML_CPU_GENERIC $(UPSTREAM_INC) \
+		tools/test_quant_infer_host.c user/quant_infer.c \
+		third_party/ggml/src/ggml-cpu/quants.c \
+		third_party/ggml/src/ggml-quants.c \
+		user/ggml_upstream_glue.c user/ggml_vecdot_tables.c \
+		toolchain/sysroot/src/libm.c -o $(BUILD)/test_quant_infer -lm
+	$(BUILD)/test_quant_infer $(BUILD)/tiny_q6.gguf
+	$(GIT) diff --exit-code -- user/quant_ref.h
 
 # ggml-cpu 上游 vec_dot：27 个量化点积算子（未修改上游 quants.c）宿主数值回归
 # 期望值由 ggml-quants.c 的 dequantize_row_* 反量化 + double 独立累加得出

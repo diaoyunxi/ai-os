@@ -5,6 +5,7 @@
 int ai_ggml_scalar_selftest(char *report, size_t cap);
 int ai_ggml_upstream_selftest(char *report, size_t cap);
 int ggml_vecdot_selftest(int verbose);
+int ai_quant_infer_run(const char *path, char *report, size_t cap);
 int main(void)
 {
     static char report[8192];
@@ -22,6 +23,12 @@ int main(void)
            upok == uptot && uptot == 10 ? "PASS" : "FAIL", upok, uptot);
     /* P5：上游 ggml-cpu 的 27 个量化点积算子在 ring3 实跑 */
     ggml_vecdot_selftest(0);
+    /* P6：上游 Q6_K x Q8_K 点积驱动完整 GGUF 推理，与独立 Python 参考比对 */
+    static const char *qpaths[] = { "1:/TINY_Q6.GGUF", "0:/TINY_Q6.GGUF",
+                                   "2:/TINY_Q6.GGUF", 0 };
+    for (int i = 0; qpaths[i]; ++i) {
+        if (ai_quant_infer_run(qpaths[i], report, sizeof(report)) >= 0) break;
+    }
     static const char *paths[] = { "1:/TINY.GGUF", "0:/TINY.GGUF", "2:/TINY.GGUF", 0 };
     for (int i = 0; paths[i]; ++i) {
         int t = ai_gguf_run(paths[i], report, sizeof(report));

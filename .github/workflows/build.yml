@@ -49,7 +49,7 @@ jobs:
           echo "::notice::entries: ELF=$(readelf -h build/bootx64.so | grep 'Entry point') PE=$(objdump -f build/BOOTX64.EFI | grep -i 'start address')"
           echo "::notice::PE sections: $(objdump -h build/BOOTX64.EFI | grep -E '^ *[0-9]+ ' | tr '\n' '|')"
           for t in test-net test-wifi test-wifi-flow test-fs test-shell \
-                   test-persist test-proc test-pmm test-vm-fallback test-lfn test-gs test-libm test-ggml-scalar test-ggml-upstream test-ggml-vecdot test-usercall test-gguf test-efi; do
+                   test-persist test-proc test-pmm test-vm-fallback test-lfn test-gs test-libm test-ggml-scalar test-ggml-upstream test-ggml-vecdot test-quant-infer test-usercall test-gguf test-efi; do
             echo "::group::$t"
             if make "$t" > /tmp/mk.log 2>&1; then
               echo "::endgroup::"
@@ -67,7 +67,8 @@ jobs:
           python3 tools/test_isa_baseline.py --allow-sse build/user/*.elf
           python3 tools/mkimage.py build/model.img --size 64 \
             --file /TINY.GGUF build/tiny.gguf \
-            --file /GGUF_INF.ELF build/user/gguf_infer.elf
+            --file /GGUF_INF.ELF build/user/gguf_infer.elf \
+            --file /TINY_Q6.GGUF build/tiny_q6.gguf
           sgdisk -v build/model.img | tail -2
           fsck.fat -n build/model.img 2>/dev/null || true
           python3 - <<'PY'
@@ -104,6 +105,7 @@ jobs:
             build/tiny.gguf
             build/model.img
             build/user/gguf_infer.elf
+            build/tiny_q6.gguf
             assets/fb_preview.png
             kernel/font_data.c
 
@@ -241,6 +243,10 @@ jobs:
           check "ggml upstream quants: PASS (10/10)"
           grep -qF "ggml upstream quants: PASS (10/10)" build/smoke.log || \
             { echo "::error::upstream ggml quantizers did not run on target"; exit 1; }
+          check "quant logits vs independent Python ref: PASS (16/16)"
+          grep -qF "quant logits vs independent Python ref: PASS (16/16)" build/smoke.log || \
+            { echo "::error::upstream vec_dot GGUF inference did not match reference"; exit 1; }
+          check "AI OS quant token: 3"
           check "ggml upstream vec_dot: PASS (27/27)"
           grep -qF "ggml upstream vec_dot: PASS (27/27)" build/smoke.log || \
             { echo "::error::upstream ggml vec_dot kernels did not run on target"; exit 1; }

@@ -199,8 +199,21 @@ Q4_0/Q8_0/K-quants/IQ/三元/MXFP4/NVFP4/FP8 等 27 个点积算子，相对误�
 `ggml upstream vec_dot: PASS (27/27)`，CI 冒烟列为硬标记。
 至此 llama.cpp 推理最核心的"量化权重 × 量化激活"整数点积路径已在 ring3 跑通。
 
+**上游点积驱动的真实 GGUF 量化推理（P6 阶段）**：P5 只是算子自测，本阶段
+让上游算子真正跑完一次推理图。`tools/make_quant_blobs.c` 调未修改的
+`quantize_row_q6_K_ref` 生成 Q6_K 权重，`tools/make_tiny_gguf_q6k.py` 组装
+GGUF v3 容器（3 张量 / 5 KV / 32 字节数据对齐），并**独立用 Python double**
+反量化 Q6_K 块、算 RMSNorm 与 16 行 logits，写入 `user/quant_ref.h`。
+`user/quant_infer.c` 读该 GGUF，用上游 `quantize_row_q8_K` 量化激活、
+`ggml_vec_dot_q6_K_q8_K` 逐行整数点积、argmax 出 token；同一份源码在宿主
+（`make test-quant-infer`）与 ring3 实机都跑，打印
+`quant logits vs independent Python ref: PASS (16/16)` 与
+`AI OS quant token: 3`。Q8_K 量化激活带来的误差 <1%，token 与参考一致，
+CI 冒烟列为硬标记。这是首次"真实模型文件 → 上游 ggml 量化算子 → token"
+端到端闭环，但仍限于单步贪心解码。
+
 **仍未完成**：llama.cpp/ggml-base 其余本体（计算图/后端/GGUF 加载器）编译、
-逐 token 一致验证、tokenizer/KV cache/采样器、mmap 的按需分页（当前是一次性读入物理页）、
+多步逐 token 一致验证、tokenizer/KV cache/采样器、mmap 的按需分页（当前是一次性读入物理页）、
 多核/真线程/futex、完整 libstdc++ 与异常、任意 GGUF 模型加载
 （仅支持 ai-tiny 架构与 U32/STR KV 类型）。
 
