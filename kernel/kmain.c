@@ -20,10 +20,16 @@ struct gdtr {
     uint64_t base;
 } __attribute__((packed));
 
+/* 0x10 必须是 DPL3 数据段：sysretq 返回 ring3 时 CPU 用 IA32_STAR
+   [47:32]=0x08 直接构造 SS=0x13（不查 GDT，缓存 DPL=3）；此后 ring3 被
+   中断时 CPU 把 SS=0x13 压入中断帧，iretq 返回时会重新从 GDT 读 0x10 项。
+   若该项是 DPL0，CPL=3 加载它就 #GP(0x10)：实机表现为 gguf_infer 跑完
+   GGML 标量自测、一旦开始 malloc/sbrk syscall 就内核态 vector 13 停机。
+   CPL=0 加载 DPL3 数据段合法（CPL<=DPL），内核 DS/SS/ES/FS/GS 仍可用。 */
 static uint64_t g_gdt[] __attribute__((aligned(16))) = {
     0x0000000000000000ULL,          /* 0x00 null */
     0x00af9a000000ffffULL,          /* 0x08 ring0 64-bit code */
-    0x00cf92000000ffffULL,          /* 0x10 ring0 64-bit data */
+    0x00cff2000000ffffULL,          /* 0x10 64-bit data，DPL3（见下） */
     0x00affa000000ffffULL,          /* 0x18 ring3 64-bit code */
     0x00cff2000000ffffULL,          /* 0x20 ring3 64-bit data */
     0x0000000000000000ULL,          /* 0x28 TSS 描述符低 8 字节（proc_hw 填） */

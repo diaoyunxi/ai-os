@@ -102,7 +102,9 @@ void syscall_init(void)
     g_cpu.user_rsp = 0;
     g_cpu.kernel_rsp = (uint64_t)(uintptr_t)(g_sys_stack + sizeof(g_sys_stack));
     wrmsr(MSR_KERNEL_GS_BASE, (uint64_t)(uintptr_t)&g_cpu);
-    /* SYSCALL CS=0x08(kernel code)，SYSRET CS/SS 由 0x0b+16/+24 得到 0x1b/0x23 */
+    /* [63:48]=0x0b -> SYSCALL CS=0x08；[47:32]=0x08 -> SYSRET 到 64-bit
+       用户态 CS=0x08+16=0x18(+3=0x1b)、SS=0x08+8=0x10(+3=0x13)。
+       GDT 0x10 项因此必须是 DPL3 数据段，否则中断后 iretq 重载 0x13 会 #GP。 */
     wrmsr(MSR_STAR, (0x0bULL << 48) | (0x08ULL << 32));
     wrmsr(MSR_LSTAR, (uint64_t)(uintptr_t)ai_syscall_entry);
     wrmsr(MSR_SFMASK, 0x200u);         /* 进入时清 IF */

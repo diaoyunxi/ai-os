@@ -4,7 +4,7 @@
 /* ==========================================================================
  * AI OS 进程隔离：每进程独立页表 + ring3 + 抢占式轮转调度
  *   - vm_space：独立 PML4/PDPT/PD/PT，内核区 supervisor-only 共享
- *   - ring3 通过构造 iretq 帧进入（CS=0x1b / SS=0x23 / RFLAGS.IF=1）
+ *   - ring3 通过构造 iretq 帧进入（CS=0x1b / SS=0x13 / RFLAGS.IF=1）
  *   - PIT IRQ0 里由 sched_frame() 保存/恢复完整中断帧并切换 CR3
  *   - 用户态 #PF/#GP/#UD 只杀当前进程，系统继续运行
  * ========================================================================== */
@@ -19,7 +19,7 @@
 #define PROC_USTACK     (4 * VM_PAGE)
 #define PROC_USTACK_TOP 0x10000000ULL   /* 256MiB，落在私有 PD 内 */
 #define PROC_CS3        0x1bULL
-#define PROC_SS3        0x23ULL
+#define PROC_SS3        0x13ULL   /* 与 sysretq 的 SS 一致，见 kmain.c 的 GDT 说明 */
 
 /* PROC_EMBRYO：正在分配页表/内核栈/ELF 段的半成品，绝不可被调度器选中。
    spawn 一个 186 KiB ELF 的窗口里有数百次页分配，PIT 中断会在其中到达；
