@@ -65,8 +65,11 @@ int ai_quant_infer_run(const char *path, char *report, size_t cap)
         if (report && cap > 1) { size_t used = strlen(report); \
             if (used + (size_t)k + 1 < cap) strcat(report, line); } } while (0)
     if (report && cap) report[0] = 0;
+#define TRACE(str) ai_syscall3(0, 1, (uint64_t)(uintptr_t)(str), (uint64_t)sizeof(str) - 1)
+    TRACE("QIN\n");
     ai_ggml_vecdot_tables_init();
 
+    TRACE("QTAB\n");
     FILE *f = fopen(path, "rb");
     if (!f) { REPORT("quant: open failed: %s\n", path); return -1; }
     if (fseek(f, 0, SEEK_END)) { fclose(f); return -2; }
@@ -74,10 +77,12 @@ int ai_quant_infer_run(const char *path, char *report, size_t cap)
     if (fsz <= 0 || fsz > (long)(1ULL << 31)) { fclose(f); return -3; }
     fseek(f, 0, SEEK_SET);
     uint8_t *buf = (uint8_t *)malloc((size_t)fsz);
+    TRACE("QMAL\n");
     printf("quant: malloc buf=%p size=%ld\n", (void *)buf, fsz);
     if (!buf) { fclose(f); return -4; }
     size_t got = fread(buf, 1, (size_t)fsz, f);
     fclose(f);
+    TRACE("QREAD\n");
     if (got != (size_t)fsz) { free(buf); return -5; }
 
     uint64_t size = (uint64_t)fsz, pos = 0;
@@ -157,6 +162,7 @@ int ai_quant_infer_run(const char *path, char *report, size_t cap)
         x[j] = x[j] * rdf32(nb + j * 4) * inv;
 
     /* ---- 上游量化器 + 上游整数点积（P5 接入的 ggml-cpu 后端） ---- */
+    TRACE("QNORM\n");
     quantize_row_q8_K(x, q8k, dim);
     const uint8_t *w = buf + data_off + out->off;
     float logits[AI_QUANT_REF_VOCAB];
@@ -173,6 +179,7 @@ int ai_quant_infer_run(const char *path, char *report, size_t cap)
         if (err <= tol) ++matched;
         REPORT("  logit[%u]=%+.4f ref=%+.4f\n", r, s, ref);
     }
+    TRACE("QDOT\n");
     printf("quant logits vs independent Python ref: %s (%d/%d)\n",
            matched == (int)vocab ? "PASS" : "FAIL", matched, (int)vocab);
     printf("AI OS quant token: %d (Q6_K x Q8_K, upstream ggml vec_dot)\n", best);
