@@ -63,7 +63,8 @@ build "$OUT/gguf_infer.elf" gcc -std=gnu11 -DGGML_CPU_GENERIC \
     "$ROOT/user/ggml_upstream_glue.c" "$ROOT/user/ggml_upstream_test.c" \
     "$ROOT/user/ggml_vecdot_test.c" "$ROOT/user/ggml_vecdot_tables.c" \
     "$ROOT/user/quant_infer.c" "$ROOT/user/step_infer.c" \
-    "$ROOT/user/transformer_infer.c"
+    "$ROOT/user/transformer_infer.c" \
+    "$ROOT/user/llama_infer.c"
 
 echo "==> verify ELF64 / x86-64 / ET_EXEC / load base / entry / symbols"
 for f in "$OUT/hello.elf" "$OUT/hello_cpp.elf" "$OUT/mini_std.elf" \

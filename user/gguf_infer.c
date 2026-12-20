@@ -8,6 +8,7 @@ int ggml_vecdot_selftest(int verbose);
 int ai_quant_infer_run(const char *path, char *report, size_t cap);
 int ai_step_infer_run(const char *path, char *report, size_t cap);
 int ai_transformer_run(const char *path, char *report, size_t cap);
+int ai_llama_run(const char *path, char *report, size_t cap);
 int main(void)
 {
     static char report[8192];
@@ -48,6 +49,14 @@ int main(void)
         int tt = ai_transformer_run(tpaths[i], report, sizeof(report));
         printf("%s", report);
         if (tt >= 0) break;
+    }
+    /* P9：2 层 Llama 风格 Transformer（RoPE + 多层 KV cache + SwiGLU） */
+    static const char *lpaths[] = { "1:/TINY_LL.GGUF", "0:/TINY_LL.GGUF",
+                                    "2:/TINY_LL.GGUF", 0 };
+    for (int i = 0; lpaths[i]; ++i) {
+        int lt = ai_llama_run(lpaths[i], report, sizeof(report));
+        printf("%s", report);
+        if (lt >= 0) break;
     }
     static const char *paths[] = { "1:/TINY.GGUF", "0:/TINY.GGUF", "2:/TINY.GGUF", 0 };
     for (int i = 0; paths[i]; ++i) {

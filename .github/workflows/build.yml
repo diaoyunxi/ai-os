@@ -49,7 +49,7 @@ jobs:
           echo "::notice::entries: ELF=$(readelf -h build/bootx64.so | grep 'Entry point') PE=$(objdump -f build/BOOTX64.EFI | grep -i 'start address')"
           echo "::notice::PE sections: $(objdump -h build/BOOTX64.EFI | grep -E '^ *[0-9]+ ' | tr '\n' '|')"
           for t in test-net test-wifi test-wifi-flow test-fs test-shell \
-                   test-persist test-proc test-pmm test-vm-fallback test-lfn test-gs test-libm test-ggml-scalar test-ggml-upstream test-ggml-vecdot test-quant-infer test-step-infer test-transformer test-freestanding-math test-heap test-usercall test-gguf test-efi; do
+                   test-persist test-proc test-pmm test-vm-fallback test-lfn test-gs test-libm test-ggml-scalar test-ggml-upstream test-ggml-vecdot test-quant-infer test-step-infer test-transformer test-llama test-freestanding-math test-heap test-usercall test-gguf test-efi; do
             echo "::group::$t"
             if make "$t" > /tmp/mk.log 2>&1; then
               echo "::endgroup::"
@@ -70,7 +70,8 @@ jobs:
             --file /GGUF_INF.ELF build/user/gguf_infer.elf \
             --file /TINY_Q6.GGUF build/tiny_q6.gguf \
             --file /TINY_ST.GGUF build/tiny_q6_steps.gguf \
-            --file /TINY_TF.GGUF build/tiny_tf.gguf
+            --file /TINY_TF.GGUF build/tiny_tf.gguf \
+            --file /TINY_LL.GGUF build/tiny_llama.gguf
           sgdisk -v build/model.img | tail -2
           fsck.fat -n build/model.img 2>/dev/null || true
           python3 - <<'PY'
@@ -110,6 +111,7 @@ jobs:
             build/tiny_q6.gguf
             build/tiny_q6_steps.gguf
             build/tiny_tf.gguf
+            build/tiny_llama.gguf
             assets/fb_preview.png
             kernel/font_data.c
 
@@ -265,6 +267,13 @@ jobs:
           check "AI OS transformer: attention + KV cache PASS (6 tokens)"
           check "AI OS transformer tokens: 9 -> 4 -> 12 -> 6 -> 14 -> 1"
           check "tf step 5: in=14 -> 1 (kv_len=6"
+          check "llama logits vs independent Python ref: PASS (80/80)"
+          grep -qF "llama logits vs independent Python ref: PASS (80/80)" build/smoke.log || \
+            { echo "::error::2-layer RoPE + SwiGLU logits did not match reference"; exit 1; }
+          check "AI OS llama: 2-layer RoPE + SwiGLU + KV cache PASS (5 tokens)"
+          check "AI OS llama tokens: 7 -> 11 -> 2 -> 8 -> 1"
+          check "llama step 4: in=8 -> 1 (RoPE pos=4, kv_len=5"
+          check "llama GGUF: ver=3 tensors=21 kv=11"
           check "ggml upstream vec_dot: PASS (27/27)"
           grep -qF "ggml upstream vec_dot: PASS (27/27)" build/smoke.log || \
             { echo "::error::upstream ggml vec_dot kernels did not run on target"; exit 1; }

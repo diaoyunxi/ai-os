@@ -276,10 +276,22 @@ sysroot 源码做 16 项数值回归，自递归会立刻栈溢出失败。
 数组改静态；`tools/ci_fault_symbol.py` 保留为通用诊断工具（把串口里的
 `#PF rip` 解析成符号 + 反汇编），排查期临时注解已全部移除。
 
+**P9：2 层 Llama 风格 Transformer**。P8 只有单层无位置编码；P9 新增
+`user/llama_infer.c` 与 `tools/make_llama_gguf.py` 生成的 21 张量真实 GGUF
+模型（dim=64、4 heads、2 层、ff=96、289 KiB）。每层完整实现
+`RMSNorm → Wq/Wk/Wv → RoPE(q,k,pos) → 多头 causal attention（每层独立
+KV cache）→ Wo → 残差 → RMSNorm → SiLU(Wgate·x)·(Wup·x) → Wdown → 残差`，
+末层后 RMSNorm + 输出投影，greedy 解码到 EOS 共 5 步。GGUF 解析扩展到
+`FLOAT32` 与 `ARRAY/STRING` KV 类型，并按张量 dims 做逐项越界校验。
+参考 logits 与 token 序列由独立 Python double 逐层重算（`llama_ref.h`），
+`make test-llama` 宿主回归 80/80；CI 把 80 个逐步 logits、精确序列、
+RoPE 位置/KV 长度、5 步 EOS 停止升为实机硬断言。
+
 **仍未完成**：llama.cpp/ggml-base 其余本体（计算图/后端/GGUF 加载器）编译、
-多层 Transformer / RoPE / FFN-SwiGLU / 完整 BPE tokenizer、mmap 的按需分页（当前是一次性读入物理页）、
-多核/真线程/futex、完整 libstdc++ 与异常、任意 GGUF 模型加载
-（仅支持 ai-tiny 架构与 U32/STR KV 类型）。
+任意层数/维度与主流架构（Llama/Qwen 等）的通用 GGUF 模型加载
+（当前仅 ai-tiny 系列，KV 支持 U32/STR/FLOAT32/ARRAY）、完整 BPE tokenizer、
+mmap 的按需分页（当前是一次性读入物理页）、多核/真线程/futex、
+完整 libstdc++ 与异常。
 
 ## AI Shell（仿 zsh 的 aish）
 

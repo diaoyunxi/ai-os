@@ -267,6 +267,15 @@ test-freestanding-math:
 		-Wl,--allow-multiple-definition -o $(BUILD)/test_freestanding_math
 	$(BUILD)/test_freestanding_math
 
+# P9：2 层 Llama 风格 Transformer（RoPE + 多层 KV cache + SwiGLU FFN）
+test-llama:
+	$(PYTHON) tools/make_llama_gguf.py
+	$(CC) -O2 -std=gnu11 -I include -I user \
+		tools/test_llama_host.c user/llama_infer.c \
+		-o $(BUILD)/test_llama -lm
+	$(BUILD)/test_llama $(BUILD)/tiny_llama.gguf
+	$(GIT) diff --exit-code -- user/llama_ref.h
+
 # P8：attention + KV cache 单层 Transformer 解码 / tokenizer / 采样器
 test-transformer:
 	$(PYTHON) tools/make_tf_gguf.py
