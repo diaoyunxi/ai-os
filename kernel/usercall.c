@@ -192,7 +192,12 @@ uint64_t usercall_mmap(int fd, uint64_t off, uint64_t len, int prot)
 
 /* #PF 时由 proc.c 调用。返回 1 = 已补页，可原帧返回重跑指令；0 = 真错误。
    只处理「当前进程的 VMA 内、尚未驻留用户页」的缺页；越界/别的进程/
-   已驻留页上的权限错误一律交回异常路径杀进程，保持隔离语义。 */
+   已驻留页上的权限错误一律交回异常路径杀进程，保持隔离语义。
+
+   fault-around：一次 #PF 顺带回填后续 16 页（局部性预取）。文件映射的
+   权重本来就是顺序读的，逐页 #PF 会让「异常进出 + 全量刷 TLB + FAT 链
+   重新定位」重复上百次，冒烟窗口内跑不完；预取后次数降到约 1/16。 */
+#define FAULT_AROUND 16
 int usercall_page_fault(uint64_t addr)
 {
     struct proc *p = proc_current();
@@ -205,28 +210,44 @@ int usercall_page_fault(uint64_t addr)
         uint32_t fl = 0;
         if (vm_lookup(p->vm, va, (uint64_t *)0, &fl) == 0 && (fl & VM_U))
             return 0;                    /* 已驻留却仍 #PF：真的权限/写错误 */
-        uint64_t k = (va - m->addr) / VM_PAGE;
-        uint64_t at = m->file_off + k * VM_PAGE;
-        uint64_t avail = at < m->file_size ? m->file_size - at : 0;
-        uint32_t want = (uint32_t)(avail < VM_PAGE ? avail : VM_PAGE);
-        void *pa = pmm_alloc(1);        /* pmm_alloc 已清零，尾部自然补 0 */
-        if (!pa) return 0;
-        if (want) {
-            uint32_t got = 0;
-            if (fs_pread(m->path, at, pa, want, &got) || got != want) {
-                pmm_free(pa, 1); return 0;
+        uint64_t k0 = (va - m->addr) / VM_PAGE;
+        uint64_t left = (m->len - (va - m->addr)) / VM_PAGE;
+        uint64_t np = left < FAULT_AROUND ? left : FAULT_AROUND;
+        uint64_t done = 0;
+        for (uint64_t j = 0; j < np; ++j) {
+            uint64_t v = m->addr + (k0 + j) * VM_PAGE;
+            uint32_t f2 = 0;
+            if (vm_lookup(p->vm, v, (uint64_t *)0, &f2) == 0 && (f2 & VM_U)) {
+                ++done;                  /* 已驻留的页跳过 */
+                continue;
             }
-        }
-        if (vm_map(p->vm, va, (uint64_t)(uintptr_t)pa, m->flags)) {
-            pmm_free(pa, 1); return 0;
-        }
+            uint64_t at = m->file_off + (k0 + j) * VM_PAGE;
+            uint64_t avail = at < m->file_size ? m->file_size - at : 0;
+            uint32_t want = (uint32_t)(avail < VM_PAGE ? avail : VM_PAGE);
+            void *pa = pmm_alloc(1);    /* pmm_alloc 已清零，尾部自然补 0 */
+            if (!pa) break;
+            if (want) {
+                uint32_t got = 0;
+                if (fs_pread(m->path, at, pa, want, &got) || got != want) {
+                    pmm_free(pa, 1); break;
+                }
+            }
+            if (vm_map(p->vm, v, (uint64_t)(uintptr_t)pa, m->flags)) {
+                pmm_free(pa, 1); break;
+            }
 #if !defined(AI_USRCALL_HOST_TEST)
-        __asm__ volatile("invlpg (%0)" : : "r"(va) : "memory");
+            __asm__ volatile("invlpg (%0)" : : "r"(v) : "memory");
+#endif
+            ++done;
+        }
+        if (!done) return 0;            /* 一页都没补上：真错误 */
+#if !defined(AI_USRCALL_HOST_TEST)
         vm_activate(p->vm->cr3);       /* PD 大页展开后全量刷 paging cache */
 #endif
-        ++g_faults;
+        g_faults += done;
         console_puts("usercall: demand page "); console_put_hex(va);
-        console_puts(" off="); console_put_hex(at);
+        console_puts(" off="); console_put_hex(m->file_off + k0 * VM_PAGE);
+        console_puts(" x"); console_put_u64(done);
         console_puts("\n");
         return 1;
     }
