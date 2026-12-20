@@ -117,6 +117,15 @@ static int alloc_user_stack(struct proc *p)
     if (vm_lookup(p->vm, p->ustack_top - VM_PAGE, &pa, &fl)) return -1;
     uint64_t *top = (uint64_t *)(uintptr_t)(pa + VM_PAGE - 16);
     top[0] = 0; top[1] = 0;
+#if !defined(AI_PROC_HOST_TEST)
+    { uint64_t qpa = 0; uint32_t qf = 0;
+      int lr = vm_lookup(p->vm, p->ustack_top - VM_PAGE, &qpa, &qf);
+      console_puts("stackdiag: top="); console_put_hex(p->ustack_top);
+      console_puts(" lr="); console_put_hex((uint64_t)(int64_t)lr);
+      console_puts(" f="); console_put_hex(qf);
+      console_puts(" pd127="); console_put_hex(p->vm->pd[127]);
+      console_puts("\n"); }
+#endif
     return 0;
 }
 
