@@ -461,6 +461,15 @@ sysroot 为此补齐：`sched.h`（自有头取代宿主，避免 glibc 的
 `make test-ggml-cpu` 宿主回归、`ci-cross-check.sh` 目标 ABI 编译、
 `gguf_infer.elf` 开机探针与 4 条串口标记全部接入。
 
+**P15 实机修复：堆区按进程归属判定 + FILE 槽位回收**。接入上游后端后
+堆规模从百 KiB 涨到 1 MiB 量级，`proc_check_user_range` 只放行了用户栈；
+页表回收复用把堆页 PT 项清零（TLB 仍缓存有效映射）时，`vm_check_user`
+把 `malloc(21120)` 的缓冲区判成非法地址，READ syscall 拒绝，实机打印
+`quant: short read 0/21120`、进而 P6 参考比对标记缺失。现在
+`[brk_start, brk)` 与栈区一样按进程归属放行（与内核地址无交集，不放松
+越权检查），并给 `fclose` 补上 FILE 槽位归还。同时给 `quant_infer` 原本
+静默的 -2..-7/-20 失败分支补了错误行，CI 加 `quant lines` 诊断通道。
+
 **仍未完成**：`gguf.cpp` 加载器、`llama.cpp` 上层（模型加载与
 `llama-cli` 全链路）、可选 CPU repack 后端与 SIMD 变体；主流架构（Llama/Qwen 等）的
 完整算子族与更多量化类型（当前 Q4_0 与 Q6_K/Q8_K 点积路径）、共享页缓存

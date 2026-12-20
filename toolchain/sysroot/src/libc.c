@@ -585,7 +585,13 @@ FILE *fopen(const char *path, const char *mode)
     errno = ENOMEM;
     return (FILE *)0;
 }
-int fclose(FILE *f) { return close(f->fd - 1); }
+int fclose(FILE *f)
+{
+    if (!f) return -1;
+    int r = close(f->fd - 1);
+    f->fd = 0;          /* 归还 FILE 槽位，否则长探针链会耗尽 16 个槽 */
+    return r;
+}
 int fseek(FILE *f, long off, int whence)
 {
     if (!f) return -1;

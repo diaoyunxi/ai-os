@@ -350,6 +350,15 @@ int proc_check_user_range(const void *p, uint64_t len)
         va >= g_cur->ustack_top - PROC_USTACK &&
         va <= g_cur->ustack_top && len <= g_cur->ustack_top - va)
         return 0;
+    /* 用户堆同理：由 SBRK 逐页映射为 U/W，区间 [brk_start, brk) 是内核
+       自己登记给该进程的。P15 上游后端接入后堆规模变大，PT 项被回收复用
+       清零而 TLB 仍缓存有效映射时，vm_check_user 会把 malloc 出来的缓冲区
+       误判成非法地址，READ/MMAP 等 syscall 直接拒绝（实机 fread 读 21120
+       字节返回 0）。按进程归属放行堆区，与内核地址无交集，不放松越权检查。 */
+    if (g_cur->brk > g_cur->brk_start &&
+        va >= g_cur->brk_start && va < g_cur->brk &&
+        len <= g_cur->brk - va)
+        return 0;
     return vm_check_user(g_cur->vm, va, len);
 }
 
