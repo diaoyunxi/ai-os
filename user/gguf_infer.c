@@ -6,6 +6,7 @@ int ai_ggml_scalar_selftest(char *report, size_t cap);
 int ai_ggml_upstream_selftest(char *report, size_t cap);
 int ggml_vecdot_selftest(int verbose);
 int ai_quant_infer_run(const char *path, char *report, size_t cap);
+int ai_step_infer_run(const char *path, char *report, size_t cap);
 int main(void)
 {
     static char report[8192];
@@ -30,6 +31,14 @@ int main(void)
         int qt = ai_quant_infer_run(qpaths[i], report, sizeof(report));
         printf("%s", report);
         if (qt >= 0) break;
+    }
+    /* P7：多步自回归 decode（greedy 采样器 + EOS 停止 + 逐步 logits 比对） */
+    static const char *spaths[] = { "1:/TINY_ST.GGUF", "0:/TINY_ST.GGUF",
+                                    "2:/TINY_ST.GGUF", 0 };
+    for (int i = 0; spaths[i]; ++i) {
+        int st = ai_step_infer_run(spaths[i], report, sizeof(report));
+        printf("%s", report);
+        if (st >= 0) break;
     }
     static const char *paths[] = { "1:/TINY.GGUF", "0:/TINY.GGUF", "2:/TINY.GGUF", 0 };
     for (int i = 0; paths[i]; ++i) {

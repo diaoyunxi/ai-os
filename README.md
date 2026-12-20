@@ -229,8 +229,24 @@ cr3 的页表后 `invlpg` 每页并重载 cr3 全量刷 TLB，`inc==0` 则立即
 符号与反汇编。实机最终 `pid=3 exit(0)`、25/25 串口标记全命中，异常只剩
 预期内的隔离自检 #PF。
 
+**P7：多步自回归逐 token 解码**。P6 只出第一个 token；P7 新增
+`user/step_infer.c`，把上一步 greedy 出来的 token 再喂回
+`tok_embeddings -> RMSNorm -> quantize_row_q8_K -> ggml_vec_dot_q6_K_q8_K
+-> logits -> argmax`，跑完整 decode 循环直到 EOS 或 `ai.max_steps`。
+模型由 `tools/make_steps_gguf.py` 构造成近似正交 embedding 的置换映射
+（`W[f(t)] = A·u_t`），所以 greedy 会沿预设链
+`3 → 9 → 4 → 12 → 6 → 14 → 1(EOS)` 走 6 步，而不是一步进不动点；
+权重仍由**未修改的上游** `quantize_row_q6_K_ref` 量化，
+参考 logits 与 token 序列由独立 Python double 反量化累加生成
+（`user/step_ref.h`），不调用任何 ggml/vec_dot 代码。
+`make test-step-infer` 做宿主回归，CI 同时把 96 个逐步 logits 容差比对、
+精确 token 序列、EOS 停止、greedy 采样器四项升为实机硬断言。
+容差按整行 logits 尺度给低比特量化噪声余量（Q6_K 权重 + Q8_K 激活）。
+模型是无 attention 的单向量结构，故没有 KV cache；验证的是解码循环、
+采样器与停止条件这一层。
+
 **仍未完成**：llama.cpp/ggml-base 其余本体（计算图/后端/GGUF 加载器）编译、
-多步逐 token 一致验证、tokenizer/KV cache/采样器、mmap 的按需分页（当前是一次性读入物理页）、
+tokenizer/KV cache/attention 层、top-p/温度等多策略采样器、mmap 的按需分页（当前是一次性读入物理页）、
 多核/真线程/futex、完整 libstdc++ 与异常、任意 GGUF 模型加载
 （仅支持 ai-tiny 架构与 U32/STR KV 类型）。
 

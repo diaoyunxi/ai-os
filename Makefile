@@ -235,6 +235,24 @@ test-quant-infer:
 	$(BUILD)/test_quant_infer $(BUILD)/tiny_q6.gguf
 	$(GIT) diff --exit-code -- user/quant_ref.h
 
+# P7：多步自回归逐 token 解码（greedy 采样器 + EOS 停止），独立 Python 参考序列
+test-step-infer:
+	$(CC) -O2 -std=gnu11 $(UPSTREAM_INC) \
+		tools/make_steps_blobs.c third_party/ggml/src/ggml-quants.c \
+		user/ggml_upstream_glue.c toolchain/sysroot/src/libm.c \
+		-o $(BUILD)/make_steps_blobs -lm
+	$(PYTHON) tools/make_steps_gguf.py --emit-w
+	$(BUILD)/make_steps_blobs $(BUILD)/steps_w.f32 $(BUILD)/steps_blobs.bin 16 256
+	$(PYTHON) tools/make_steps_gguf.py --emit-gguf
+	$(CC) -O2 -std=gnu11 -DGGML_CPU_GENERIC $(UPSTREAM_INC) \
+		tools/test_step_infer_host.c user/step_infer.c \
+		third_party/ggml/src/ggml-cpu/quants.c \
+		third_party/ggml/src/ggml-quants.c \
+		user/ggml_upstream_glue.c user/ggml_vecdot_tables.c \
+		toolchain/sysroot/src/libm.c -o $(BUILD)/test_step_infer -lm
+	$(BUILD)/test_step_infer $(BUILD)/tiny_q6_steps.gguf
+	$(GIT) diff --exit-code -- user/step_ref.h
+
 # ggml-cpu 上游 vec_dot：27 个量化点积算子（未修改上游 quants.c）宿主数值回归
 # 期望值由 ggml-quants.c 的 dequantize_row_* 反量化 + double 独立累加得出
 test-ggml-vecdot:
