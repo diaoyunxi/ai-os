@@ -213,11 +213,8 @@ test-ggml-upstream:
 
 # sysroot libc 堆：宿主压力回归（模拟 SBRK，验证多次 heap_grow 不破坏已用块）
 test-heap:
-	$(CC) -O2 -std=gnu11 -DAI_HOST_SYSCALL_STUB -I toolchain/sysroot/include -I include \
-		-c toolchain/sysroot/src/libc.c -o $(BUILD)/libc_heap.o
-	$(CC) -O2 -std=gnu11 -DAI_HOST_SYSCALL_STUB -I toolchain/sysroot/include -I include tools/test_heap.c \
-		$(BUILD)/libc_heap.o -Wl,--allow-multiple-definition \
-		-o $(BUILD)/test_heap
+	$(CC) -O2 -std=gnu11 -DAI_HOST_SYSCALL_STUB -I . -I toolchain/sysroot/include -I include \
+		tools/test_heap.c -Wl,--allow-multiple-definition -o $(BUILD)/test_heap
 	$(BUILD)/test_heap
 
 # P6：上游 Q6_K x Q8_K 点积驱动的完整 GGUF 推理（宿主数值回归）

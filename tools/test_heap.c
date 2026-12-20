@@ -33,9 +33,9 @@ uint64_t ai_host_syscall3(uint64_t n, uint64_t a, uint64_t b, uint64_t c)
     return (uint64_t)-1;
 }
 
-extern void *malloc(size_t);
-extern void free(void *);
-extern void *realloc(void *, size_t);
+/* 与 libc.c 同一翻译单元编译，确保 malloc/free/printf 等解析到我们的实现
+   而非宿主 glibc（CI 的链接器在 --allow-multiple-definition 下可能选 glibc）。 */
+#include "toolchain/sysroot/src/libc.c"
 
 #define CHECK(c, msg) do { if (c) { ++pass; printf("ok  : %s\n", msg); } \
     else { ++fail; printf("FAIL: %s\n", msg); } } while (0)
