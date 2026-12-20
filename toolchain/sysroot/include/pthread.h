@@ -25,6 +25,10 @@ int pthread_cond_signal(pthread_cond_t *c);
 int pthread_cond_broadcast(pthread_cond_t *c);
 int pthread_cond_destroy(pthread_cond_t *c);
 int pthread_once(pthread_once_t *o, void (*fn)(void));
+struct sched_param;
+int pthread_setschedparam(pthread_t t, int policy, const struct sched_param *p);
+int pthread_getaffinity_np(pthread_t t, size_t sz, void *mask);
+int pthread_setaffinity_np(pthread_t t, size_t sz, const void *mask);
 int sched_setaffinity(int pid, size_t sz, const void *mask);
 int sched_getaffinity(int pid, size_t sz, void *mask);
 #ifdef __cplusplus

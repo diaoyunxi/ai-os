@@ -50,11 +50,16 @@ build "$OUT/hello_cpp.elf" g++ "${CXXFLAGS[@]}" "$ROOT/user/hello.cpp"
 # P14：上游 ggml-base 的 C++ 编译单元（ggml-backend.cpp 3245 行，
 # ggml-threading.cpp）用 mini-std 编成目标 ABI 的 .o，再由 gcc 与纯 C
 # 上游本体一起链接进 gguf_infer.elf。
-echo "==> compile upstream ggml-backend.cpp / ggml-threading.cpp for AI OS"
-g++ "${CXXFLAGS[@]}" "${TARGET_FLAGS[@]}" "${INC[@]}" \
-    -c "$ROOT/third_party/ggml/src/ggml-backend.cpp" -o "$TMP/ggml_backend.o"
-g++ "${CXXFLAGS[@]}" "${TARGET_FLAGS[@]}" "${INC[@]}" \
-    -c "$ROOT/third_party/ggml/src/ggml-threading.cpp" -o "$TMP/ggml_threading.o"
+echo "==> compile upstream ggml-base + ggml-cpu C++ backend units for AI OS"
+for f in ggml-backend.cpp ggml-threading.cpp \
+         ggml-cpu/ggml-cpu.cpp ggml-cpu/ops.cpp ggml-cpu/traits.cpp \
+         ggml-cpu/binary-ops.cpp ggml-cpu/unary-ops.cpp ggml-cpu/vec.cpp \
+         ggml-cpu/hbm.cpp ggml-cpu/amx/amx.cpp ggml-cpu/amx/mmq.cpp \
+         ggml-cpu/tiled/tiled.cpp ggml-cpu/tiled/tiled-kernel.cpp; do
+    g++ "${CXXFLAGS[@]}" "${TARGET_FLAGS[@]}" "${INC[@]}" \
+        -D_GNU_SOURCE -DAI_GGML_BASE_PRESENT -DGGML_CPU_GENERIC \
+        -c "$ROOT/third_party/ggml/src/$f" -o "$TMP/$(echo "$f" | tr / _).o"
+done
 g++ "${CXXFLAGS[@]}" "${TARGET_FLAGS[@]}" "${INC[@]}" \
     -c "$ROOT/toolchain/sysroot/src/cxxabi.cpp" -o "$TMP/cxxabi.o"
 
@@ -67,10 +72,13 @@ build "$OUT/shell.elf" gcc -std=gnu11 \
 # ggml 本体量化层（未修改上游源码）交叉编译到同一目标 ABI
 # ggml 本体量化层 + CPU 后端 vec_dot（未修改上游源码）交叉编译到同一目标 ABI；
 # GGML_CPU_GENERIC 令 arch-fallback.h 选中 27 个纯标量 *_generic 实现
-build "$OUT/gguf_infer.elf" gcc -std=gnu11 -DGGML_CPU_GENERIC -DAI_GGML_BASE_PRESENT \
-    "$TMP/ggml_backend.o" "$TMP/ggml_threading.o" "$TMP/cxxabi.o" \
+build "$OUT/gguf_infer.elf" gcc -std=gnu11 -D_GNU_SOURCE -DGGML_CPU_GENERIC -DAI_GGML_BASE_PRESENT \
+    "$TMP"/ggml-backend.cpp.o "$TMP"/ggml-threading.cpp.o \
+    "$TMP"/ggml-cpu_*.o "$TMP/cxxabi.o" \
     "$ROOT/third_party/ggml/src/ggml.c" \
     "$ROOT/third_party/ggml/src/ggml-alloc.c" \
+    "$ROOT/third_party/ggml/src/ggml-cpu/ggml-cpu.c" \
+    "$ROOT/user/ggml_cpu_test.c" \
     "$ROOT/user/ggml_base_compat.c" "$ROOT/user/ggml_base_meta_stub.c" \
     "$ROOT/user/ggml_base_test.c" \
     "$ROOT/user/gguf_infer.c" "$ROOT/user/infer_core.c" "$ROOT/user/ggml_core.c" \

@@ -430,8 +430,39 @@ row_size/type_name`），再用上游 `ggml_quantize_chunk(Q4_0)` 产出 36 字�
 `j/z/t`、`h/hh`、`s/x/p/%%`）。两次"串口等待上限"的误判方向已回退为
 统一的 4096 次有界等待。
 
-**仍未完成**：`ggml-cpu` 后端本体（`ggml-cpu.c`/`ops.cpp`）与上游计算图
-执行、`gguf.cpp` 加载器、`llama.cpp` 上层；主流架构（Llama/Qwen 等）的
+**P15：上游 ggml-cpu 后端本体真正执行计算图**。P14 只覆盖"上游本体
+能在目标 ABI 编译链接并真实调用"，这轮把上一版所列的最大缺口推倒了：
+同 commit 再 vendored 31k 行**未修改**上游源码——
+`ggml-cpu/ggml-cpu.c`(4141 行，cplan / graph_plan / graph_compute /
+threadpool)、`ggml-cpu/ops.cpp`(13018 行，全部 `ggml_compute_forward_*`
+算子)、`ggml-cpu.cpp`(824 行，CPU 后端注册)、`traits.cpp`、`vec.cpp`、
+`unary-ops.cpp`、`binary-ops.cpp`、`amx/*`、`tiled/*` 及依赖头，
+`-DGGML_CPU_GENERIC` 走纯标量后端，`-D_GNU_SOURCE` 与上游 CMake 一致。
+`repack.cpp` 属可选 `GGML_USE_CPU_REPACK` 特性，其 gemm/gemv 内核依赖
+arch/x86 的 SIMD 变体，基线 ISA 下不链接。
+
+sysroot 为此补齐：`sched.h`（自有头取代宿主，避免 glibc 的
+`struct timespec` 与 sysroot 重定义，含 CPU_SET/CPU_ALLOC 等）、
+`syscall.h`、`alloca.h`、`sys/resource.h`、`ctype` 的 `ispunct/iscntrl`、
+`cctype` 的 `std::` 包装、`<mutex>` 的 `once_flag/call_once`、
+`<algorithm>` 的 `partial_sort`、`<type_traits>` 的 `is_same_v`、
+`math.h/libm.c` 的双精度 `log2`（atanh 级数）、`stdio` 的 `fgets`、
+`unistd` 的 `sysconf`、`sys/types.h` 的 `uint`；`user/ggml_base_compat.c`
+追加单核如实降级桩（sysconf/syscall/getcpu/亲和/调度策略）。
+`user/ggml_vecdot_tables.c` 在 `AI_GGML_BASE_PRESENT` 下改为转发
+`ggml_cpu_init()`，不再与上游 ggml-cpu.c 的表重复定义。
+
+`user/ggml_cpu_test.c` 用上游 API 建 7 节点图
+（`mul_mat → add → silu → soft_max → scale → rms_norm → add`），
+调 `ggml_graph_plan(gf, 1)` 与 `ggml_graph_compute(gf, &plan)`，由上游
+`ggml-cpu.c` 遍历节点分派到 `ops.cpp` 的实现；24 个输出与
+`tools/make_ggml_cpu_ref.py` 的**独立 Python double** 重实现比对
+（宿主 8/8 检查、max_err=1e-7、work_size=88），实机升为 CI 硬断言。
+`make test-ggml-cpu` 宿主回归、`ci-cross-check.sh` 目标 ABI 编译、
+`gguf_infer.elf` 开机探针与 4 条串口标记全部接入。
+
+**仍未完成**：`gguf.cpp` 加载器、`llama.cpp` 上层（模型加载与
+`llama-cli` 全链路）、可选 CPU repack 后端与 SIMD 变体；主流架构（Llama/Qwen 等）的
 完整算子族与更多量化类型（当前 Q4_0 与 Q6_K/Q8_K 点积路径）、共享页缓存
 与写回（mmap 现为私有只读按需分页）、完整正则预分词器（当前为 GPT-2
 类别简化版）、meta 后端、多核/真线程/futex、完整 libstdc++ 与异常。

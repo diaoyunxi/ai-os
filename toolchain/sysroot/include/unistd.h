@@ -20,9 +20,17 @@ int     isatty(int fd);
 int     pipe(int fds[2]);
 int     fork(void);
 int     execlp(const char *file, const char *arg, ...);
+int     getcpu(unsigned *cpu, unsigned *node);
+int     sched_yield(void);
+long    syscall(long num, ...);
 unsigned int sleep(unsigned int sec);
 int     usleep(unsigned long usec);
 int     access(const char *path, int mode);
+long    sysconf(int name);
+#define _SC_PAGE_SIZE      30
+#define _SC_PHYS_PAGES     85
+#define _SC_NPROCESSORS_ONLN 84
+#define _SC_NPROCESSORS_CONF 83
 int     chdir(const char *path);
 char   *getcwd(char *buf, size_t n);
 void    _exit(int status) __attribute__((noreturn));

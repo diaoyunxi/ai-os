@@ -28,6 +28,7 @@ int      puts(const char *s);
 int      fputs(const char *s, FILE *f);
 int      putchar(int c);
 int      fputc(int c, FILE *f);
+char    *fgets(char *s, int n, FILE *f);
 /* POSIX getline：上游 ggml.c 的 ggml_print_backtrace() 会调用；
    实现由 user/ggml_base_compat.c 提供（裸机无进程/文件行读取，如实失败）。 */
 ssize_t  getline(char **line, size_t *cap, FILE *f);

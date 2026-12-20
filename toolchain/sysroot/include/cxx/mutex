@@ -14,6 +14,11 @@ template <class M> class unique_lock { M *m_; bool own_; public:
     ~unique_lock(){ if(own_)m_->unlock(); }
     void lock(){if(!own_){m_->lock();own_=true;}} void unlock(){if(own_){m_->unlock();own_=false;}}
     bool owns_lock() const { return own_; } };
+/* 单核同步执行降级：call_once 立即执行，不引入线程同步原语 */
+class once_flag { public: bool done_; constexpr once_flag():done_(false){} };
+template <class F, class... A> void call_once(once_flag &f, F &&fn, A &&...a) {
+    if (!f.done_) { fn(static_cast<A&&>(a)...); f.done_ = true; }
+}
 class condition_variable { pthread_cond_t c_; public:
     condition_variable(){pthread_cond_init(&c_,nullptr);}
     void notify_one(){pthread_cond_signal(&c_);} void notify_all(){pthread_cond_broadcast(&c_);}

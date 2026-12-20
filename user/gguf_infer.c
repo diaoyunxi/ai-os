@@ -14,6 +14,7 @@ int ai_llama_generic_run(const char *path, int spec, char *report, size_t cap);
 int ai_bpe_run(const char *path, char *report, size_t cap);
 int ai_quant_llama_run(const char *path, char *report, size_t cap);
 int ai_ggml_base_run(char *report, size_t cap);
+int ai_ggml_cpu_graph_run(char *report, size_t cap);
 int main(void)
 {
     static char report[8192];
@@ -22,6 +23,11 @@ int main(void)
     int bt0 = ai_ggml_base_run(baserep, sizeof(baserep));
     printf("%s", baserep);
     if (bt0) printf("AI OS ggml-base: FAIL (%d)\n", bt0);
+    /* P15：未修改的上游 ggml-cpu 后端真正执行 7 节点计算图 */
+    static char cpurep[4096];
+    int cprc = ai_ggml_cpu_graph_run(cpurep, sizeof(cpurep));
+    printf("%s", cpurep);
+    if (cprc) printf("AI OS ggml-cpu graph: FAIL (%d)\n", cprc);
     /* P3：ggml 风格标量算子自测（同一份源码在宿主与 ring3 都跑） */
     static char oprep[2048];
     int nops = ai_ggml_scalar_selftest(oprep, sizeof(oprep));

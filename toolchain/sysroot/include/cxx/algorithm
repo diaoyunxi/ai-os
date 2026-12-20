@@ -8,6 +8,24 @@ template <class I, class T> bool contains(I a, I b, const T &v){ return find(a,b
 template <class I, class T> I lower_bound(I a, I b, const T &v){ while(a<b){ auto m=a+(b-a)/2; if(*m<v)a=m+1;else b=m;} return a; }
 template <class I, class C> void sort(I a, I b, C c){ for(I i=a;i<b;++i) for(I j=i;j>a&&c(*j,*(j-1));--j) swap(*j,*(j-1)); }
 template <class I> void sort(I a, I b){ sort(a,b,[](auto &x,auto &y){return x<y;}); }
+/* ggml-cpu/ops.cpp 的 top_k 采样路径：
+   保证 [a,mid) 是按 c 排序的最小 (mid-a) 个元素，[mid,b) 不要求有序。 */
+template <class I, class C> void partial_sort(I a, I mid, I b, C c)
+{
+    if (a == b || a == mid) return;
+    for (I i = a + 1; i < mid; ++i) {
+        auto v = *i; I j = i;
+        while (j > a && c(v, *(j - 1))) { *j = *(j - 1); --j; }
+        *j = v;
+    }
+    for (I i = mid; i < b; ++i) {
+        if (c(*i, *(mid - 1))) {
+            auto v = *i; I j = mid - 1;
+            while (j > a && c(v, *(j - 1))) { *j = *(j - 1); --j; }
+            *j = v;
+        }
+    }
+}
 template <class I> void reverse(I a, I b){ while(a<b && a!=--b) swap(*a++,*b); }
 template <class T> const T &min(const T &a,const T &b){ return a<b?a:b; }
 template <class T> const T &max(const T &a,const T &b){ return b<a?a:b; }

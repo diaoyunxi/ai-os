@@ -13,6 +13,7 @@ typedef uint32_t mode_t;
 typedef uint64_t clock_t;
 typedef uint64_t ino_t;
 typedef uint64_t dev_t;
+typedef unsigned int uint;
 typedef int32_t  uid_t;
 typedef int32_t  gid_t;
 #ifdef __cplusplus

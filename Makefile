@@ -273,6 +273,42 @@ test-vsnprintf:
 		tools/test_vsnprintf.c -Wl,--allow-multiple-definition -o $(BUILD)/test_vsnprintf
 	$(BUILD)/test_vsnprintf
 
+# P15：上游 ggml-cpu 后端本体真正执行一张计算图（7 节点 / 24 值）
+test-ggml-cpu:
+	$(PYTHON) tools/make_ggml_cpu_ref.py
+	mkdir -p $(BUILD)/ggml_cpu_objs
+	rm -f $(BUILD)/ggml_cpu_objs/*.o
+	@for f in tools/test_ggml_cpu_host.c user/ggml_cpu_test.c \
+		third_party/ggml/src/ggml.c third_party/ggml/src/ggml-alloc.c \
+		third_party/ggml/src/ggml-quants.c \
+		third_party/ggml/src/ggml-cpu/quants.c \
+		third_party/ggml/src/ggml-cpu/ggml-cpu.c \
+		user/ggml_upstream_glue.c user/ggml_vecdot_tables.c \
+		user/ggml_base_meta_stub.c; do \
+		$(CC) -O2 -std=gnu11 $(UPSTREAM_INC) -D_GNU_SOURCE -DGGML_CPU_GENERIC \
+			-D_GNU_SOURCE -DAI_GGML_BASE_PRESENT -c $$f \
+			-o $(BUILD)/ggml_cpu_objs/$$(echo $$f | tr / _).o || exit 1; \
+	done
+	@for f in third_party/ggml/src/ggml-backend.cpp \
+		third_party/ggml/src/ggml-threading.cpp \
+		third_party/ggml/src/ggml-cpu/ggml-cpu.cpp \
+		third_party/ggml/src/ggml-cpu/ops.cpp \
+		third_party/ggml/src/ggml-cpu/traits.cpp \
+		third_party/ggml/src/ggml-cpu/binary-ops.cpp \
+		third_party/ggml/src/ggml-cpu/unary-ops.cpp \
+		third_party/ggml/src/ggml-cpu/vec.cpp \
+		third_party/ggml/src/ggml-cpu/hbm.cpp \
+		third_party/ggml/src/ggml-cpu/amx/amx.cpp \
+		third_party/ggml/src/ggml-cpu/amx/mmq.cpp \
+		third_party/ggml/src/ggml-cpu/tiled/tiled.cpp \
+		third_party/ggml/src/ggml-cpu/tiled/tiled-kernel.cpp; do \
+		g++ -O2 -std=c++17 $(UPSTREAM_INC) -D_GNU_SOURCE -DAI_GGML_BASE_PRESENT \
+			-c $$f -o $(BUILD)/ggml_cpu_objs/$$(echo $$f | tr / _).o || exit 1; \
+	done
+	g++ -O2 $(BUILD)/ggml_cpu_objs/*.o -o $(BUILD)/test_ggml_cpu -lm -lpthread
+	$(BUILD)/test_ggml_cpu
+	$(GIT) diff --exit-code -- user/ggml_cpu_ref.h
+
 test-ggml-base:
 	$(PYTHON) tools/make_ggml_base_ref.py
 	mkdir -p $(BUILD)/ggml_base_objs
@@ -280,12 +316,17 @@ test-ggml-base:
 		third_party/ggml/src/ggml.c third_party/ggml/src/ggml-alloc.c \
 		third_party/ggml/src/ggml-quants.c \
 		third_party/ggml/src/ggml-cpu/quants.c \
-		user/ggml_upstream_glue.c user/ggml_vecdot_tables.c \
+		user/ggml_upstream_glue.c \
 		user/ggml_base_meta_stub.c; do \
 		$(CC) -O2 -std=gnu11 $(UPSTREAM_INC) -DGGML_CPU_GENERIC \
 			-DAI_GGML_BASE_PRESENT -c $$f \
 			-o $(BUILD)/ggml_base_objs/$$(echo $$f | tr / _).o || exit 1; \
 	done
+	@# P14 不链接 ggml-cpu.c 本体，两张表仍由 vecdot_tables.c 定义/填充，
+	@# 因此这一份要按「未定义 AI_GGML_BASE_PRESENT」编译。
+	$(CC) -O2 -std=gnu11 $(UPSTREAM_INC) -DGGML_CPU_GENERIC \
+		-c user/ggml_vecdot_tables.c \
+		-o $(BUILD)/ggml_base_objs/user_ggml_vecdot_tables.c.o
 	@for f in third_party/ggml/src/ggml-backend.cpp \
 		third_party/ggml/src/ggml-threading.cpp; do \
 		g++ -O2 -std=c++17 $(UPSTREAM_INC) -DAI_GGML_BASE_PRESENT \

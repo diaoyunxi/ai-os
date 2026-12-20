@@ -11,6 +11,7 @@ double ceil(double x);
 double sqrt(double x);
 double pow(double x, double y);
 double log(double x);
+double log2(double x);
 double exp(double x);
 double fmod(double x, double y);
 

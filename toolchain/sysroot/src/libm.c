@@ -197,3 +197,23 @@ float erff(float x)
                      + 0.254829592f) * t * expf(-ax * ax);
     return x < 0.0f ? -y : y;
 }
+
+/* ggml-cpu/ops.cpp 的 flash-attn ALiBi 路径用全局 ::log2(uint32_t)，
+   而 freestanding 下 -fno-builtin 不会内联内置实现。用双精度
+   atanh 级数自行展开：x = m * 2^e，log2(x) = e + log2(m)。
+   s=(m-1)/(m+1) 在 [0,1/3)，8 项 odd-powers 足够 1e-12。 */
+double log2(double x)
+{
+    if (x <= 0.0) return -1.0e300;   /* 上游仅对正整数使用，不依赖 inf */
+    union { double d; uint64_t u; } v;
+    v.d = x;
+    int e = (int)((v.u >> 52) & 0x7ffu) - 1023;
+    v.u = (v.u & 0x000fffffffffffffULL) | (1023ULL << 52);
+    double m = v.d;
+    double s = (m - 1.0) / (m + 1.0);
+    double s2 = s * s;
+    double p = s2, acc = 1.0;
+    for (int k = 3; k <= 19; k += 2) { acc += p / (double)k; p *= s2; }
+    double ln_m = 2.0 * s * acc;
+    return (double)e + ln_m * 1.4426950408889634074;
+}

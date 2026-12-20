@@ -32,6 +32,16 @@ mini-std（`unordered_set` 区间 insert/erase、`NULL=nullptr`）与
 上游 `type_traits` 表派生 4 个元数据符号与 `ggml_abort` 桩；链接本体时用
 `-DAI_GGML_BASE_PRESENT` 关掉这段，由上游 ggml.c 自己提供。
 
+## P15 追加：ggml-cpu 后端本体（同 commit，仍未修改）
+
+`src/ggml-cpu/` 下新增 `ggml-cpu.c`(4141 行)、`ggml-cpu.cpp`(824 行)、
+`ops.cpp`(13018 行)、`traits.cpp`、`vec.cpp`、`unary-ops.cpp`、
+`binary-ops.cpp`、`amx/*`、`tiled/*` 与依赖头。上游 CMake 的
+`_GNU_SOURCE` 与 `GGML_CPU_GENERIC` 编译定义照用；`repack.cpp` 为可选
+`GGML_USE_CPU_REPACK` 特性，其内核依赖 arch/x86 SIMD 变体，基线 ISA 下
+不链接。上游 `ggml_graph_plan()` / `ggml_graph_compute()` 现在在 AI OS
+ring3 真实执行 7 节点计算图，见主 README 的 P15 段。
+
 ## 验证链路
 
 1. `tools/make_ggml_upstream_ref.py`：用宿主 gcc 编译同一份上游源码与

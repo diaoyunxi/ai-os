@@ -49,7 +49,7 @@ jobs:
           echo "::notice::entries: ELF=$(readelf -h build/bootx64.so | grep 'Entry point') PE=$(objdump -f build/BOOTX64.EFI | grep -i 'start address')"
           echo "::notice::PE sections: $(objdump -h build/BOOTX64.EFI | grep -E '^ *[0-9]+ ' | tr '\n' '|')"
           for t in test-net test-wifi test-wifi-flow test-fs test-shell \
-                   test-persist test-proc test-pmm test-vm-fallback test-lfn test-gs test-libm test-ggml-scalar test-ggml-upstream test-ggml-vecdot test-quant-infer test-step-infer test-transformer test-llama test-llama-generic test-bpe test-quant-llama test-ggml-base test-demand-probe test-freestanding-math test-heap test-usercall test-gguf test-efi test-gguf-loader test-vsnprintf; do
+                   test-persist test-proc test-pmm test-vm-fallback test-lfn test-gs test-libm test-ggml-scalar test-ggml-upstream test-ggml-vecdot test-quant-infer test-step-infer test-transformer test-llama test-llama-generic test-bpe test-quant-llama test-ggml-base test-demand-probe test-freestanding-math test-heap test-usercall test-gguf test-efi test-gguf-loader test-vsnprintf test-ggml-cpu; do
             echo "::group::$t"
             if make "$t" > /tmp/mk.log 2>&1; then
               echo "::endgroup::"
@@ -320,6 +320,12 @@ jobs:
           ND=$(grep -cF "usercall: demand page" build/smoke.log || true)
           (( ND >= 3 )) || { echo "::error::expected >=3 demand page faults, got $ND"; exit 1; }
           echo "::notice::demand page faults seen: $ND"
+          check "ggml upstream cpu graph: PASS (8 checks, 0 failures)"
+          grep -qF "ggml upstream cpu graph: PASS (8 checks, 0 failures)" build/smoke.log || \
+            { echo "::error::upstream ggml-cpu graph compute did not pass on target"; exit 1; }
+          check "AI OS ggml-cpu graph: upstream ggml.c + ggml-cpu.c + ops.cpp PASS (7 nodes, 24 values)"
+          check "cpu graph values vs independent Python ref: PASS (24/24"
+          check "cpu graph: compute status=0 work_size=88"
           check "ggml upstream base: PASS (21 checks, 0 failures)"
           grep -qF "ggml upstream base: PASS (21 checks, 0 failures)" build/smoke.log || \
             { echo "::error::upstream ggml-base cgraph selftest did not pass on target"; exit 1; }

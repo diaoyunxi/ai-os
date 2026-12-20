@@ -5,6 +5,7 @@ typedef integral_constant<bool,true> true_type;
 typedef integral_constant<bool,false> false_type;
 template <class A, class B> struct is_same : false_type {};
 template <class A> struct is_same<A,A> : true_type {};
+template <class A, class B> inline constexpr bool is_same_v = is_same<A,B>::value;
 template <class T> struct remove_reference { using type = T; };
 template <class T> struct remove_reference<T&> { using type = T; };
 template <class T> struct remove_reference<T&&> { using type = T; };

@@ -550,6 +550,23 @@ int fflush(FILE *f) { (void)f; return 0; }
 int fputs(const char *s, FILE *f)
 { int fd = f ? f->fd : 1; return (fd >= 0 && fd <= 2) ? (int)write(fd, s, strlen(s)) : EOF; }
 int putchar(int c) { char b = (char)c; return (int)write(1, &b, 1); }
+/* 无缓冲 stdio 的行读取：上游 ggml-cpu.cpp 读 /proc/cpuinfo、ggml-cpu.c
+   读 /sys 时会调；AI OS 无这些文件，fopen 已返回 NULL，此实现仅为链接
+   完整与将来真实文件读取用。逐字节 read 直到换行或缓冲满。 */
+char *fgets(char *s, int n, FILE *f)
+{
+    if (!s || n <= 1 || !f) return (char *)0;
+    int i = 0;
+    while (i < n - 1) {
+        char c;
+        if (read(f->fd, &c, 1) != 1) break;
+        s[i++] = c;
+        if (c == '\n') break;
+    }
+    if (!i) return (char *)0;
+    s[i] = 0;
+    return s;
+}
 int fputc(int c, FILE *f)
 { char b = (char)c; int fd = f ? f->fd : 1;
   return (fd >= 0 && fd <= 2) ? (int)write(fd, &b, 1) : EOF; }
@@ -683,6 +700,9 @@ int isupper(int c) { return c >= 'A' && c <= 'Z'; }
 int islower(int c) { return c >= 'a' && c <= 'z'; }
 int isxdigit(int c) { return isdigit(c) || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'); }
 int isprint(int c) { return c >= 0x20 && c < 0x7f; }
+int iscntrl(int c) { return (c >= 0 && c < 0x20) || c == 0x7f; }
+int isgraph(int c) { return c > 0x20 && c < 0x7f; }
+int ispunct(int c) { return isgraph(c) && !isalnum(c); }
 int toupper(int c) { return islower(c) ? c - 32 : c; }
 int tolower(int c) { return isupper(c) ? c + 32 : c; }
 double fabs(double x) { return x < 0 ? -x : x; }
