@@ -9,7 +9,9 @@ import sys
 
 log = sys.argv[1] if len(sys.argv) > 1 else 'build/serial.log'
 cands = glob.glob('build/**/gguf_infer.elf', recursive=True)
-elf = sys.argv[2] if len(sys.argv) > 2 else (cands[0] if cands else '')
+elf = sys.argv[2] if len(sys.argv) > 2 else ''
+if not os.path.exists(elf):
+    elf = cands[0] if cands else elf
 data = open(log, 'rb').read().decode('utf-8', 'replace')
 m = re.findall(r'rip=0x([0-9a-fA-F]+)', data)
 if not elf or not os.path.exists(elf):
