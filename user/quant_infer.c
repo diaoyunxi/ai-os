@@ -71,17 +71,23 @@ int ai_quant_infer_run(const char *path, char *report, size_t cap)
     ai_ggml_vecdot_tables_init();
 
     TRACE("infer stage TABLES\n");
+    TRACE("infer stage FOPEN-IN\n");
     FILE *f = fopen(path, "rb");
+    TRACE("infer stage FOPEN-OUT\n");
     if (!f) { REPORT("quant: open failed: %s\n", path); return -1; }
     if (fseek(f, 0, SEEK_END)) { fclose(f); return -2; }
+    TRACE("infer stage SEEK-END\n");
     long fsz = ftell(f);
     if (fsz <= 0 || fsz > (long)(1ULL << 31)) { fclose(f); return -3; }
     fseek(f, 0, SEEK_SET);
+    TRACE("infer stage MALLOC-IN\n");
     uint8_t *buf = (uint8_t *)malloc((size_t)fsz);
-    TRACE("infer stage MALLOC\n");
+    TRACE("infer stage MALLOC-OUT\n");
     printf("quant: malloc buf=%p size=%ld\n", (void *)buf, fsz);
     if (!buf) { fclose(f); return -4; }
+    TRACE("infer stage FREAD-IN\n");
     size_t got = fread(buf, 1, (size_t)fsz, f);
+    TRACE("infer stage FREAD-OUT\n");
     fclose(f);
     TRACE("infer stage READ\n");
     if (got != (size_t)fsz) { free(buf); return -5; }
