@@ -268,6 +268,14 @@ sysroot `libc.c` 里 `double exp/log/pow/fmod` 写成
 `make test-freestanding-math`，用与交叉编译相同的 `-fno-builtin` 编译真实
 sysroot 源码做 16 项数值回归，自递归会立刻栈溢出失败。
 
+**P8 实机暴露的用户栈溢出修复**：CI 用 `#PF rip` 符号化定位到
+`vsnprintf+0x15` 的栈探测指令，`fault_addr=0x0FFFBAF8` 正好落在
+栈顶 `0x10000000` 减去 16 KiB 栈底 `0x0FFFC000` 之下 —— P8 的
+`tinfo[32]`（5.6 KiB）叠加多个 4 KiB 的 `printf`/`vsnprintf` 缓冲把
+用户栈压爆。`PROC_USTACK` 改为 64 KiB，`transformer_infer.c` 的大局部
+数组改静态；`tools/ci_fault_symbol.py` 保留为通用诊断工具（把串口里的
+`#PF rip` 解析成符号 + 反汇编），排查期临时注解已全部移除。
+
 **仍未完成**：llama.cpp/ggml-base 其余本体（计算图/后端/GGUF 加载器）编译、
 多层 Transformer / RoPE / FFN-SwiGLU / 完整 BPE tokenizer、mmap 的按需分页（当前是一次性读入物理页）、
 多核/真线程/futex、完整 libstdc++ 与异常、任意 GGUF 模型加载
