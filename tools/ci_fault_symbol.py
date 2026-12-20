@@ -31,16 +31,19 @@ for line in subprocess.check_output(['nm', '-n', elf], text=True).splitlines():
             continue
         if v <= a:
             syms.append((v, q[2]))
+lines = []
 if syms:
     v, name = syms[-1]
-    print('rip=0x%x -> %s+0x%x' % (a, name, a - v))
+    lines.append('rip=0x%x -> %s+0x%x' % (a, name, a - v))
 else:
-    print('rip=0x%x -> no symbol' % a)
+    lines.append('rip=0x%x -> no symbol' % a)
 near = [s for s in syms if a - s[0] < 0x800]
 if near:
-    print('near: ' + ' '.join('%s@0x%x' % (s[1], s[0]) for s in near[-6:]))
+    lines.append('NEAR ' + ' '.join('%s@0x%x' % (s[1], s[0]) for s in near[-6:]))
 lo, hi = max(0, a - 24), a + 24
 out = subprocess.check_output(['objdump', '-d', '--start-address=%d' % lo,
                                '--stop-address=%d' % hi, elf], text=True)
-print('disasm: ' + ' | '.join(l.strip() for l in out.splitlines()
-                              if re.match(r'\s*[0-9a-f]+:', l)))
+lines.append('DISASM ' + ' ~ '.join(l.strip() for l in out.splitlines()
+                                if re.match(r'\s*[0-9a-f]+:', l)).replace('\n', ' '))
+
+print(' | '.join(lines))
