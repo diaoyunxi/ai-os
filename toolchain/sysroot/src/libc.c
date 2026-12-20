@@ -189,7 +189,12 @@ static int heap_grow(size_t need)
     uint64_t inc = (need + PAGE_SZ - 1) & ~(PAGE_SZ - 1);
     uint64_t old = ai_syscall3(AI_SYS_SBRK, (uint64_t)(int64_t)inc, 0, 0);
     if (old == 0 || old == (uint64_t)-1) return -1;
-    if (!g_heap_lo) g_heap_lo = (uint8_t *)(uintptr_t)old;
+    /* SBRK 单调不减；若 lo/hi 被覆盖成无关值，以本次返回值为准重起堆。 */
+    if (!g_heap_lo || (uint8_t *)(uintptr_t)old < g_heap_lo ||
+        (uint64_t)((uint8_t *)(uintptr_t)old - g_heap_lo) > (1ULL << 30)) {
+        g_heap_lo = (uint8_t *)(uintptr_t)old;
+        g_free = (struct block *)0;
+    }
     /* 新空闲块必须从本次 SBRK 的返回地址开始。此前误用 g_heap_lo（堆起点）
        作为新块起点，第二次 heap_grow 会把整个堆重新声明为空闲，覆盖所有
        已分配块的头，后续 malloc 返回已用/越界地址：实机表现为 ring3 进程
@@ -211,7 +216,20 @@ void *malloc(size_t n)
     size_t need = (n + BLK_HDR + 15) & ~(size_t)15;
     for (int retry = 0; retry < 2; ++retry) {
         for (struct block *f = g_free; f; f = f->next) {
+            /* 元数据被覆盖时（例如相邻静态区越界写碰到了 free list），
+               块指针可能落在堆外甚至是未映射页；继续解引用会 #PF。
+               只认可 [g_heap_lo, g_heap_hi) 内的块，否则丢弃整条链并
+               重新向 SBRK 要页（下面 heap_grow 会重建）。 */
+            if ((uint8_t *)f < g_heap_lo ||
+                (uint8_t *)f + BLK_HDR > g_heap_hi) {
+                g_free = (struct block *)0;
+                break;
+            }
             uint64_t sz = BLK_SIZE(f);
+            if ((uint8_t *)f + sz > g_heap_hi) {
+                g_free = (struct block *)0;   /* size 声明越界：整链作废 */
+                break;
+            }
             if (sz < need) continue;
             fl_remove(f);
             if (sz - need >= BLK_HDR + 32) {

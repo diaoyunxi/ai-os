@@ -79,6 +79,14 @@ int main(void)
     uint8_t *e = (uint8_t *)malloc(3000);
     CHECK(e != 0, "allocation after bulk free reuses free list");
     free(e);
+    /* 模拟相邻静态区越界写污染 free list：malloc 必须丢弃坏链并重新 SBRK，
+       而不是解引用堆外指针触发 #PF。 */
+    g_free = (struct block *)(void *)&g_mem[0x1000];
+    uint8_t *z = (uint8_t *)malloc(1000);
+    CHECK(z != 0, "heap recovers from corrupted free list");
+    if (z) z[999] = 0x44;
+    CHECK(z && z[999] == 0x44, "recovered block writable");
+    free(z);
     printf("libc heap: %s (%d checks, %d failures, %d SBRK grows)\n",
            fail ? "FAIL" : "PASS", pass + fail, fail, g_grows);
     return fail ? 1 : 0;
