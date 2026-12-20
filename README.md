@@ -258,6 +258,16 @@ double 重算给出（`user/tf_ref.h`），`make test-transformer` 宿主回归
 96/96，CI 把 tokenizer、采样器、96 个 logits、KV cache 长度、
 精确 6 步序列升为实机硬断言。
 
+**P8 实机暴露的 freestanding 数学函数修复**：softmax 首次调用
+`double exp()` 时，ring3 出现 `fault_addr=0x0FFFBAF8` 的 #PF。根因是
+sysroot `libc.c` 里 `double exp/log/pow/fmod` 写成
+`return __builtin_exp(x)`，而交叉编译带 `-fno-builtin`，GCC 把 builtin
+降级成对同名函数的调用 —— 编译产物是 `jmp exp` 的**无限递归**，一调用
+就栈溢出。宿主回归链接 glibc libm 覆盖了这些符号，所以此前一直没暴露。
+现在四个函数显式转调 `libm.c` 的 float 变体实现；新增
+`make test-freestanding-math`，用与交叉编译相同的 `-fno-builtin` 编译真实
+sysroot 源码做 16 项数值回归，自递归会立刻栈溢出失败。
+
 **仍未完成**：llama.cpp/ggml-base 其余本体（计算图/后端/GGUF 加载器）编译、
 多层 Transformer / RoPE / FFN-SwiGLU / 完整 BPE tokenizer、mmap 的按需分页（当前是一次性读入物理页）、
 多核/真线程/futex、完整 libstdc++ 与异常、任意 GGUF 模型加载

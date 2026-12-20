@@ -675,10 +675,14 @@ double fabs(double x) { return x < 0 ? -x : x; }
 double floor(double x) { return (double)(int64_t)(x < 0 ? x - 1 : x); }
 double ceil(double x) { return (double)(int64_t)(x < 0 ? x : x + 1); }
 double sqrt(double x) { return __builtin_sqrt(x); }
-double pow(double x, double y) { return __builtin_pow(x, y); }
-double log(double x) { return __builtin_log(x); }
-double exp(double x) { return __builtin_exp(x); }
-double fmod(double x, double y) { return __builtin_fmod(x, y); }
+/* 交叉编译用 -fno-builtin，__builtin_exp/log/pow/fmod 会被 GCC 降级成
+   对同名函数的调用，而函数体正是该 builtin -> 编出 `jmp exp` 的无限递归，
+   一调用就栈溢出（P8 的 softmax 首次触发，实机 ring3 #PF）。
+   这里显式转调 sysroot libm.c 里的 float 变体实现，避免自递归。 */
+double pow(double x, double y) { return (double)powf((float)x, (float)y); }
+double log(double x) { return (double)logf((float)x); }
+double exp(double x) { return (double)expf((float)x); }
+double fmod(double x, double y) { return (double)fmodf((float)x, (float)y); }
 DIR *opendir(const char *name) { (void)name; errno = ENOENT; return (DIR *)0; }
 struct dirent *readdir(DIR *d) { (void)d; return (struct dirent *)0; }
 int closedir(DIR *d) { (void)d; return 0; }

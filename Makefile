@@ -253,6 +253,20 @@ test-step-infer:
 	$(BUILD)/test_step_infer $(BUILD)/tiny_q6_steps.gguf
 	$(GIT) diff --exit-code -- user/step_ref.h
 
+# 回归：sysroot double 数学函数在 -fno-builtin（交叉参数）下不得自递归
+test-freestanding-math:
+	$(CC) -O2 -std=gnu11 -fno-builtin -DAI_HOST_SYSCALL_STUB \
+		-I toolchain/sysroot/include -I include \
+		-c toolchain/sysroot/src/libc.c -o $(BUILD)/fs_libc.o
+	$(CC) -O2 -std=gnu11 -fno-builtin -DAI_HOST_SYSCALL_STUB \
+		-I toolchain/sysroot/include -I include \
+		-c toolchain/sysroot/src/libm.c -o $(BUILD)/fs_libm.o
+	$(CC) -O2 -std=gnu11 -fno-builtin -DAI_HOST_SYSCALL_STUB \
+		-I toolchain/sysroot/include -I include \
+		tools/test_freestanding_math.c $(BUILD)/fs_libc.o $(BUILD)/fs_libm.o \
+		-Wl,--allow-multiple-definition -o $(BUILD)/test_freestanding_math
+	$(BUILD)/test_freestanding_math
+
 # P8：attention + KV cache 单层 Transformer 解码 / tokenizer / 采样器
 test-transformer:
 	$(PYTHON) tools/make_tf_gguf.py
