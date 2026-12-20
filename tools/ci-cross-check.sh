@@ -47,6 +47,17 @@ build() { # build <out> <compiler> <flags...> <srcs...>
 
 build "$OUT/hello.elf" gcc -std=gnu11 "$ROOT/user/hello.c"
 build "$OUT/hello_cpp.elf" g++ "${CXXFLAGS[@]}" "$ROOT/user/hello.cpp"
+# P14：上游 ggml-base 的 C++ 编译单元（ggml-backend.cpp 3245 行，
+# ggml-threading.cpp）用 mini-std 编成目标 ABI 的 .o，再由 gcc 与纯 C
+# 上游本体一起链接进 gguf_infer.elf。
+echo "==> compile upstream ggml-backend.cpp / ggml-threading.cpp for AI OS"
+g++ "${CXXFLAGS[@]}" "${TARGET_FLAGS[@]}" "${INC[@]}" \
+    -c "$ROOT/third_party/ggml/src/ggml-backend.cpp" -o "$TMP/ggml_backend.o"
+g++ "${CXXFLAGS[@]}" "${TARGET_FLAGS[@]}" "${INC[@]}" \
+    -c "$ROOT/third_party/ggml/src/ggml-threading.cpp" -o "$TMP/ggml_threading.o"
+g++ "${CXXFLAGS[@]}" "${TARGET_FLAGS[@]}" "${INC[@]}" \
+    -c "$ROOT/toolchain/sysroot/src/cxxabi.cpp" -o "$TMP/cxxabi.o"
+
 echo "==> compile mini_std.elf (C++17 mini-std, no libstdc++)"
 g++ "${CXXFLAGS[@]}" "${TARGET_FLAGS[@]}" "${INC[@]}" \
     "$ROOT/user/mini_std.cpp" "$ROOT/toolchain/sysroot/src/cxxabi.cpp" \
@@ -56,7 +67,12 @@ build "$OUT/shell.elf" gcc -std=gnu11 \
 # ggml 本体量化层（未修改上游源码）交叉编译到同一目标 ABI
 # ggml 本体量化层 + CPU 后端 vec_dot（未修改上游源码）交叉编译到同一目标 ABI；
 # GGML_CPU_GENERIC 令 arch-fallback.h 选中 27 个纯标量 *_generic 实现
-build "$OUT/gguf_infer.elf" gcc -std=gnu11 -DGGML_CPU_GENERIC \
+build "$OUT/gguf_infer.elf" gcc -std=gnu11 -DGGML_CPU_GENERIC -DAI_GGML_BASE_PRESENT \
+    "$TMP/ggml_backend.o" "$TMP/ggml_threading.o" "$TMP/cxxabi.o" \
+    "$ROOT/third_party/ggml/src/ggml.c" \
+    "$ROOT/third_party/ggml/src/ggml-alloc.c" \
+    "$ROOT/user/ggml_base_compat.c" "$ROOT/user/ggml_base_meta_stub.c" \
+    "$ROOT/user/ggml_base_test.c" \
     "$ROOT/user/gguf_infer.c" "$ROOT/user/infer_core.c" "$ROOT/user/ggml_core.c" \
     "$ROOT/third_party/ggml/src/ggml-quants.c" \
     "$ROOT/third_party/ggml/src/ggml-cpu/quants.c" \

@@ -42,7 +42,7 @@ void ggml_f16_to_f32(const uint16_t *h, float *out, int n)
 void ggml_f32_to_f16(const float *x, uint16_t *out, int n)
 { for (int i = 0; i < n; ++i) out[i] = ai_float_to_half(x[i]); }
 
-void ggml_rms_norm(const float *x, const float *w, float *out, int n, float eps)
+void ai_scalar_rms_norm(const float *x, const float *w, float *out, int n, float eps)
 {
     float ss = 0.0f;
     for (int i = 0; i < n; ++i) ss += x[i] * x[i];
@@ -57,7 +57,7 @@ void ggml_softmax(const float *x, float *out, int n)
     for (int i = 0; i < n; ++i) { out[i] = expf(x[i] - mx); sum += out[i]; }
     for (int i = 0; i < n; ++i) out[i] /= sum;
 }
-void ggml_silu(const float *x, float *out, int n)
+void ai_scalar_silu(const float *x, float *out, int n)
 { for (int i = 0; i < n; ++i) out[i] = x[i] / (1.0f + expf(-x[i])); }
 
 void ggml_gemv(const float *w, const float *x, float *out, int rows, int cols)
@@ -68,9 +68,9 @@ void ggml_gemv(const float *w, const float *x, float *out, int rows, int cols)
         out[r] = acc;
     }
 }
-void ggml_add(const float *a, const float *b, float *out, int n)
+void ai_scalar_add(const float *a, const float *b, float *out, int n)
 { for (int i = 0; i < n; ++i) out[i] = a[i] + b[i]; }
-void ggml_mul(const float *a, const float *b, float *out, int n)
+void ai_scalar_mul(const float *a, const float *b, float *out, int n)
 { for (int i = 0; i < n; ++i) out[i] = a[i] * b[i]; }
 
 /* ---------------- 自测 ---------------- */
@@ -120,11 +120,11 @@ int ai_ggml_scalar_selftest(char *report, size_t cap)
     }
     ggml_f16_to_f32(in_f16, out, 8);
     VERIFY("f16->f32", ref_f16);
-    ggml_rms_norm(in_rms_x, in_rms_w, out, GGML_N, GGML_EPS);
+    ai_scalar_rms_norm(in_rms_x, in_rms_w, out, GGML_N, GGML_EPS);
     VERIFY("rms_norm", ref_rms_norm);
     ggml_softmax(in_sm_x, out, GGML_N);
     VERIFY("softmax", ref_softmax);
-    ggml_silu(in_sm_x, out, GGML_N);
+    ai_scalar_silu(in_sm_x, out, GGML_N);
     VERIFY("silu", ref_silu);
     {
         float w[4 * GGML_N];
@@ -135,9 +135,9 @@ int ai_ggml_scalar_selftest(char *report, size_t cap)
         ggml_gemv(w, in_gemv_x, out, 4, GGML_N);
         VERIFY("gemv", ref_gemv);
     }
-    ggml_add(in_a, in_b, out, GGML_N);
+    ai_scalar_add(in_a, in_b, out, GGML_N);
     VERIFY("add", ref_add);
-    ggml_mul(in_a, in_b, out, GGML_N);
+    ai_scalar_mul(in_a, in_b, out, GGML_N);
     VERIFY("mul", ref_mul);
     return ok;
 }

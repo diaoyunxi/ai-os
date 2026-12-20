@@ -146,7 +146,9 @@ struct block {
     uint64_t   size;            /* 含头的总字节数，bit0 = used */
     struct block *next, *prev;  /* 空闲链表（仅未用块有效） */
 };
-#define BLK_HDR   ((sizeof(struct block) + 15) & ~(size_t)15)
+/* 64 字节块头 + 64 字节粒度：malloc 返回值天然 64 对齐，可满足上游
+   ggml_aligned_malloc() 的 posix_memalign(64) 而无需改写 free()。 */
+#define BLK_HDR   ((sizeof(struct block) + 63) & ~(size_t)63)
 #define BLK_USED  1ULL
 #define BLK_SIZE(b) ((b)->size & ~BLK_USED)
 #define PAGE_SZ   4096ULL
@@ -186,7 +188,10 @@ static void coalesce(struct block *b)
 
 static int heap_grow(size_t need)
 {
-    uint64_t inc = (need + PAGE_SZ - 1) & ~(PAGE_SZ - 1);
+    /* 多留一块头：若 need 恰好是页大小的整数倍，新段会正好等于 need，
+       malloc 的 real_brk 硬防线 (f + need + BLK_HDR > brk) 会误判并丢弃
+       刚登记的新段。多要一页让段严格大于 need + BLK_HDR。 */
+    uint64_t inc = (need + BLK_HDR + PAGE_SZ - 1) & ~(PAGE_SZ - 1);
     uint64_t old = ai_syscall3(AI_SYS_SBRK, (uint64_t)(int64_t)inc, 0, 0);
     if (old == 0 || old == (uint64_t)-1) return -1;
     /* SBRK 单调不减；若 lo/hi 被覆盖成无关值，以本次返回值为准重起堆。 */
@@ -217,7 +222,7 @@ static int heap_grow(size_t need)
 void *malloc(size_t n)
 {
     if (!n) return (void *)0;
-    size_t need = (n + BLK_HDR + 15) & ~(size_t)15;
+    size_t need = (n + BLK_HDR + 63) & ~(size_t)63;
     /* g_heap_hi 由 heap_grow 严格设为本次 SBRK 实际映射的上界，free 块
        也只覆盖各自那一段；不依赖任何可能被越界写放大的全局 size。 */
     for (int retry = 0; retry < 2; ++retry) {
@@ -251,7 +256,7 @@ void *malloc(size_t n)
                 break;
             }
             fl_remove(f);
-            if (sz - need >= BLK_HDR + 32) {
+            if (sz - need >= BLK_HDR + 64) {
                 struct block *tail = (struct block *)(void *)((uint8_t *)f + need);
                 tail->size = sz - need;
                 tail->next = tail->prev = 0;
@@ -533,6 +538,9 @@ int puts(const char *s)
     write(1, "\n", 1);
     return r + 1;
 }
+/* 无缓冲 stdio：write() 直接落到 fd，fflush 恒成功。
+   上游 ggml.c 的 GGML_LOG_DEBUG 路径会在 fprintf 后调 fflush(stderr)。 */
+int fflush(FILE *f) { (void)f; return 0; }
 int fputs(const char *s, FILE *f)
 { int fd = f ? f->fd : 1; return (fd >= 0 && fd <= 2) ? (int)write(fd, s, strlen(s)) : EOF; }
 int putchar(int c) { char b = (char)c; return (int)write(1, &b, 1); }

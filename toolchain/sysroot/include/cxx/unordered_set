@@ -8,6 +8,12 @@ public:
     bool empty() const { return d_.empty(); }
     void clear(){ d_.clear(); }
     void insert(const T &v){ for(auto &x:d_)if(x==v)return; d_.push_back(v); }
+    template <class It> void insert(It first, It last){ for(;first!=last;++first) insert(*first); }
+    size_t erase(const T &v) {
+        for (size_t i = 0; i < d_.size(); ++i)
+            if (d_[i] == v) { d_[i] = d_[d_.size()-1]; d_.pop_back(); return 1; }
+        return 0;
+    }
     bool contains(const T &v) const { for(auto &x:d_)if(x==v)return true; return false; }
     size_t count(const T &v) const { return contains(v)?1:0; }
     auto begin(){return d_.begin();} auto end(){return d_.end();}

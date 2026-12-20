@@ -267,6 +267,29 @@ test-freestanding-math:
 		-Wl,--allow-multiple-definition -o $(BUILD)/test_freestanding_math
 	$(BUILD)/test_freestanding_math
 
+# P14：上游 ggml-base 本体（ggml.c/ggml-alloc.c/ggml-backend.cpp）交叉编译与真实 cgraph 测试
+test-ggml-base:
+	$(PYTHON) tools/make_ggml_base_ref.py
+	mkdir -p $(BUILD)/ggml_base_objs
+	@for f in tools/test_ggml_base_host.c user/ggml_base_test.c \
+		third_party/ggml/src/ggml.c third_party/ggml/src/ggml-alloc.c \
+		third_party/ggml/src/ggml-quants.c \
+		third_party/ggml/src/ggml-cpu/quants.c \
+		user/ggml_upstream_glue.c user/ggml_vecdot_tables.c \
+		user/ggml_base_meta_stub.c; do \
+		$(CC) -O2 -std=gnu11 $(UPSTREAM_INC) -DGGML_CPU_GENERIC \
+			-DAI_GGML_BASE_PRESENT -c $$f \
+			-o $(BUILD)/ggml_base_objs/$$(echo $$f | tr / _).o || exit 1; \
+	done
+	@for f in third_party/ggml/src/ggml-backend.cpp \
+		third_party/ggml/src/ggml-threading.cpp; do \
+		g++ -O2 -std=c++17 $(UPSTREAM_INC) -DAI_GGML_BASE_PRESENT \
+			-c $$f -o $(BUILD)/ggml_base_objs/$$(echo $$f | tr / _).o || exit 1; \
+	done
+	g++ -O2 $(BUILD)/ggml_base_objs/*.o -o $(BUILD)/test_ggml_base -lm
+	$(BUILD)/test_ggml_base
+	$(GIT) diff --exit-code -- user/ggml_base_ref.h
+
 # P13：真实张量命名 + Q4_0 量化权重的元数据驱动 Llama 推理
 test-quant-llama:
 	$(CC) -O2 -std=gnu11 $(UPSTREAM_INC) \

@@ -374,11 +374,48 @@ C 与 Python 两侧同规则独立实现，验证有效；完整 regex 引擎尚
 `ggml_cpu_init()` 填充，本系统没有 `ggml-cpu.c`，故推理入口必须显式调
 `ai_ggml_vecdot_tables_init()`，否则所有 d 转换读成 0、logits 全零。
 
-**仍未完成**：llama.cpp/ggml-base 其余本体（计算图/后端/GGUF 加载器）编译、
-主流架构（Llama/Qwen 等）的完整算子族与更多量化类型（当前 Q4_0 与
-Q6_K/Q8_K 点积路径）、共享页缓存与写回（mmap 现为私有只读按需分页）、
-完整正则预分词器（当前为 GPT-2 类别简化版）、多核/真线程/futex、
-完整 libstdc++ 与异常。
+**P14：上游 ggml-base 本体直接交叉编译进 AI OS**。此前"为什么不用
+llama.cpp"的核心答案是"ggml-base 的 ggml.c / ggml.cpp / gguf.cpp 依赖完整
+hosted C++ 运行时"；这轮实测把这道墙推倒了。同 commit `1b7fc2e` 的
+**未修改**上游源码新增 vendored：
+`src/ggml.c`（8470 行）、`src/ggml-alloc.c`、`src/ggml-backend.cpp`
+（3245 行）、`src/ggml-threading.cpp` 及依赖头，`include/ggml-version.h`
+按上游 `ggml-version.h.in` + CMake 配置给出等价物。
+
+编译用现有 freestanding 参数（`-march=x86-64` 基线）：
+- C++ 侧不需要 libstdc++：mini-std 补 `unordered_set` 的区间 `insert` 与
+  `erase`，`stddef.h` 的 `NULL` 在 C++ 下改成 `nullptr`，即可让上游
+  3245 行 backend 通过 `-fno-exceptions -fno-rtti -nostdinc++`
+- sysroot 堆改为 **64 字节粒度/对齐**（`malloc` 天然满足上游
+  `posix_memalign(64)`），`heap_grow` 多留一块头避免新段恰好等于 need 时
+  被 `real_brk` 硬防线误判，补无缓冲 stdio 的 `fflush`
+- `user/ggml_base_compat.c` 给上游**不在 AI OS 概念内**的 POSIX 面打桩：
+  `backtrace`/`pipe`/`fork`/`execlp`/`getline`/`prctl`/`waitpid`（调试反追踪
+  会 fork gdb，裸机无进程）如实失败；`posix_memalign` 复用 64 对齐 malloc。
+  `user/ggml_base_meta_stub.c` 对尚未接入的 2767 行 meta 后端查询返回 false。
+  所有桩只走非 meta 的正常分支，**不伪造成功**
+- `ggml_upstream_glue.c` 的 4 个元数据符号加 `AI_GGML_BASE_PRESENT` 开关，
+  链接上游本体时由 ggml.c 自己提供，旧回归仍可单独使用量化层
+
+`user/ggml_base_test.c` 调**真实上游 API**：`ggml_init` →
+`ggml_new_tensor_2d` → `ggml_mul_mat` → `ggml_new_graph` →
+`ggml_build_forward_expand`（检查拓扑、形状、`ggml_type_size/blck_size/
+row_size/type_name`），再用上游 `ggml_quantize_chunk(Q4_0)` 产出 36 字节、
+`ggml_vec_dot_q4_0_q8_0` 算点积。期望的 Q4_0 字节与点积由
+`make_ggml_base_ref.py` 按上游算法规范**独立 Python float32 重实现**
+（不调用任何 C/ggml 代码）。`make test-ggml-base` 宿主 21/21 通过，
+实机 CI 升为硬断言。自研 `ggml_core.c` 的 4 个标量算子改名 `ai_scalar_*`
+避免与上游同名符号冲突；autorun 的 ELF 缓冲扩到 1 MiB。
+
+**注意口径**：这版上游已把计算图**执行**移到 `ggml-cpu.c`/`ops.cpp` 后端，
+`ggml.c` 本身只负责图构建/元数据/量化入口。所以 P14 覆盖的是"上游本体
+可在目标 ABI 编译链接并真实调用"，不是"上游后端在 AI OS 跑完一张图"。
+
+**仍未完成**：`ggml-cpu` 后端本体（`ggml-cpu.c`/`ops.cpp`）与上游计算图
+执行、`gguf.cpp` 加载器、`llama.cpp` 上层；主流架构（Llama/Qwen 等）的
+完整算子族与更多量化类型（当前 Q4_0 与 Q6_K/Q8_K 点积路径）、共享页缓存
+与写回（mmap 现为私有只读按需分页）、完整正则预分词器（当前为 GPT-2
+类别简化版）、meta 后端、多核/真线程/futex、完整 libstdc++ 与异常。
 
 ## AI Shell（仿 zsh 的 aish）
 

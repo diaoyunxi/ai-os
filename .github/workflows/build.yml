@@ -49,7 +49,7 @@ jobs:
           echo "::notice::entries: ELF=$(readelf -h build/bootx64.so | grep 'Entry point') PE=$(objdump -f build/BOOTX64.EFI | grep -i 'start address')"
           echo "::notice::PE sections: $(objdump -h build/BOOTX64.EFI | grep -E '^ *[0-9]+ ' | tr '\n' '|')"
           for t in test-net test-wifi test-wifi-flow test-fs test-shell \
-                   test-persist test-proc test-pmm test-vm-fallback test-lfn test-gs test-libm test-ggml-scalar test-ggml-upstream test-ggml-vecdot test-quant-infer test-step-infer test-transformer test-llama test-llama-generic test-bpe test-quant-llama test-demand-probe test-freestanding-math test-heap test-usercall test-gguf test-efi test-gguf-loader; do
+                   test-persist test-proc test-pmm test-vm-fallback test-lfn test-gs test-libm test-ggml-scalar test-ggml-upstream test-ggml-vecdot test-quant-infer test-step-infer test-transformer test-llama test-llama-generic test-bpe test-quant-llama test-ggml-base test-demand-probe test-freestanding-math test-heap test-usercall test-gguf test-efi test-gguf-loader; do
             echo "::group::$t"
             if make "$t" > /tmp/mk.log 2>&1; then
               echo "::endgroup::"
@@ -308,6 +308,12 @@ jobs:
           ND=$(grep -cF "usercall: demand page" build/smoke.log || true)
           (( ND >= 3 )) || { echo "::error::expected >=3 demand page faults, got $ND"; exit 1; }
           echo "::notice::demand page faults seen: $ND"
+          check "ggml upstream base: PASS (21 checks, 0 failures)"
+          grep -qF "ggml upstream base: PASS (21 checks, 0 failures)" build/smoke.log || \
+            { echo "::error::upstream ggml-base cgraph selftest did not pass on target"; exit 1; }
+          check "AI OS ggml-base: upstream ggml.c + alloc + backend PASS"
+          check "base cgraph: nodes=1 op=28 ne=[16,16]"
+          check "base quantize_chunk: 36 bytes, byte-diff=0"
           check "ggml upstream vec_dot: PASS (27/27)"
           grep -qF "ggml upstream vec_dot: PASS (27/27)" build/smoke.log || \
             { echo "::error::upstream ggml vec_dot kernels did not run on target"; exit 1; }

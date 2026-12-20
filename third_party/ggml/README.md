@@ -14,17 +14,23 @@
   - `include/ggml.h`、`include/ggml-alloc.h`、`include/ggml-backend.h`、
     `include/ggml-cpu.h`、`include/gguf.h`
 
-## 为什么只取这几份
+## P14 追加：ggml-base 本体（同 commit，仍未修改）
 
-`ggml-base` 的其余部分（`ggml.c`、`ggml.cpp`、`gguf.cpp` 等）依赖完整
-hosted C++ 运行时（异常、RTTI、chrono/thread/mutex、libstdc++），当前
-AI OS 用户态还没有这些。量化层与 CPU 后端的 `quants.c` 是纯 C、只需
-libc/libm 子集，可以先用 AI OS 的交叉参数直接编译到目标 ABI；
-`-DGGML_CPU_GENERIC` 选中 27 个标量 `*_generic` 点积实现，两张上游
-要求的查找表由 `user/ggml_vecdot_tables.c` 提供。
+- `src/ggml.c`（8470 行）、`src/ggml-alloc.c`、`src/ggml-backend.cpp`
+  （3245 行）、`src/ggml-threading.cpp`
+- `src/ggml-backend-impl.h`、`src/ggml-threading.h`
+- `include/ggml-version.h`：上游 `ggml-version.h.in` + CMake 配置的等价生成物
 
-上游量化层链接需要 4 个来自 `ggml.c` 的符号；`user/ggml_upstream_glue.c`
-由上游客 `type_traits` 表派生出等量元数据与 `ggml_abort` 桩，不改动上游源码。
+原先"其余部分依赖完整 hosted C++ 运行时"的判断已被推翻：用 AI OS 的
+mini-std（`unordered_set` 区间 insert/erase、`NULL=nullptr`）与
+`-fno-exceptions -fno-rtti -nostdinc++`，这些上游源码可直接交叉到目标 ABI。
+`-DGGML_CPU_GENERIC` 仍选中 27 个标量 `*_generic` 点积实现，两张查找表由
+`user/ggml_vecdot_tables.c` 提供；`user/ggml_base_compat.c` 给无进程概念的
+调试反追踪 / 对齐分配 / meta 后端打如实失败的桩。详见主 README 的 P14 段。
+
+单独使用量化层（不链接 ggml.c 本体）时，`user/ggml_upstream_glue.c` 由
+上游 `type_traits` 表派生 4 个元数据符号与 `ggml_abort` 桩；链接本体时用
+`-DAI_GGML_BASE_PRESENT` 关掉这段，由上游 ggml.c 自己提供。
 
 ## 验证链路
 

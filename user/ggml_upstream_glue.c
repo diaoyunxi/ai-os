@@ -11,6 +11,9 @@
 #include "ggml.h"
 #include "ggml-quants.h"
 
+/* 链接上游 ggml-base（ggml.c）时，这 4 个元数据函数与 ggml_abort 由上游
+   本体提供；只有单独使用量化层/CPU 后端的旧回归才需要本 glue 的等价实现。 */
+#ifndef AI_GGML_BASE_PRESENT
 struct ai_trait { const char * name; size_t blck; size_t size; };
 static const struct ai_trait ai_traits[GGML_TYPE_COUNT] = {
     [GGML_TYPE_I16] = { "i16", (size_t)(1), (size_t)(sizeof(int16_t)) },
@@ -72,3 +75,4 @@ void ggml_abort(const char * file, int line, const char * fmt, ...) {
     (void)file; (void)line; (void)fmt;
     abort();
 }
+#endif
