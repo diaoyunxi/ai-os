@@ -305,15 +305,14 @@ test-gguf-upstream:
 		g++ -O2 -std=c++17 $(UPSTREAM_INC) -D_GNU_SOURCE -DAI_GGML_BASE_PRESENT \
 			-c $$f -o $(BUILD)/gguf_upstream_objs/$$(echo $$f | tr / _).o || exit 1; \
 	done
-	@# gguf.cpp 是唯一用 -fexceptions 编译的上游单元（写盘路径有 throw）；
-	@# cxxabi.cpp 提供最小异常 ABI 桩，正常读取路径不抛异常。
+	@# gguf.cpp 是唯一用 -fexceptions 编译的上游单元（写盘路径有 throw）。
+	@# 宿主回归直接由 libstdc++ 提供完整异常 ABI 与 typeinfo vtable；
+	@# 目标 ABI 编译才用 cxxabi.cpp 的最小降级桩（见 ci-cross-check.sh）。
+	@# 这里不能链 mini-std 版 cxxabi.o：它的 weak typeinfo vtable 空数组
+	@# 会在部分宿主链接器下覆盖 libstdc++ 的强定义，虚调用走到 NULL 段错误。
 	g++ -O2 -std=c++17 -fexceptions $(UPSTREAM_INC) -D_GNU_SOURCE \
 		-DAI_GGML_BASE_PRESENT -c third_party/ggml/src/gguf.cpp \
 		-o $(BUILD)/gguf_upstream_objs/third_party_ggml_src_gguf.cpp.o
-	g++ -O2 -std=c++17 -fexceptions $(UPSTREAM_INC) -nostdinc++ \
-		-I toolchain/sysroot/include/cxx -D_GNU_SOURCE \
-		-c toolchain/sysroot/src/cxxabi.cpp \
-		-o $(BUILD)/gguf_upstream_objs/toolchain_sysroot_src_cxxabi.cpp.o
 	g++ -O2 $(BUILD)/gguf_upstream_objs/*.o -o $(BUILD)/test_gguf_upstream -lm -lpthread
 	$(BUILD)/test_gguf_upstream $(BUILD)/tiny_llama_a.gguf
 	$(GIT) diff --exit-code -- user/gguf_upstream_ref.h || \
