@@ -678,11 +678,50 @@ double sqrt(double x) { return __builtin_sqrt(x); }
 /* 交叉编译用 -fno-builtin，__builtin_exp/log/pow/fmod 会被 GCC 降级成
    对同名函数的调用，而函数体正是该 builtin -> 编出 `jmp exp` 的无限递归，
    一调用就栈溢出（P8 的 softmax 首次触发，实机 ring3 #PF）。
-   这里显式转调 sysroot libm.c 里的 float 变体实现，避免自递归。 */
-double pow(double x, double y) { return (double)powf((float)x, (float)y); }
-double log(double x) { return (double)logf((float)x); }
-double exp(double x) { return (double)expf((float)x); }
-double fmod(double x, double y) { return (double)fmodf((float)x, (float)y); }
+   这里给自包含的 double 实现：只用 C 运算与位操作，不依赖 libm.o，
+   因此只链接 libc.o 的链路（CPython ABI 探针等）也不会缺符号。 */
+static const double AI_LN2 = 0.6931471805599453;
+double exp(double x)
+{
+    if (x > 709.0) return __builtin_huge_val();
+    if (x < -745.0) return 0.0;
+    double kd = x * 1.4426950408889634;
+    double k = (double)(int64_t)(kd >= 0 ? kd + 0.5 : kd - 0.5);
+    double r = x - k * AI_LN2;                 /* |r| <= 0.347 */
+    double p = 1.0 + r * (1.0 + r * (0.5 + r * (1.0/6.0 + r * (1.0/24.0 +
+              r * (1.0/120.0 + r * (1.0/720.0 + r * (1.0/5040.0 +
+              r * (1.0/40320.0))))))));
+    union { double d; uint64_t u; } s = { .u = (uint64_t)((int64_t)k + 1023) << 52 };
+    return p * s.d;
+}
+double log(double x)
+{
+    if (isnan(x) || x < 0.0) return __builtin_nan("");
+    if (x == 0.0) return -__builtin_huge_val();
+    union { double d; uint64_t u; } v = { .d = x };
+    int e = (int)((v.u >> 52) & 0x7ff) - 1023;
+    v.u = (v.u & 0x000fffffffffffffULL) | 0x3ff0000000000000ULL; /* m in [1,2) */
+    double m = v.d;
+    if (m > 1.4142135623730951) { m *= 0.5; ++e; }
+    double s = (m - 1.0) / (m + 1.0);        /* |s| <= 0.1716 */
+    double s2 = s * s, a = s, sum = s;
+    for (int i = 1; i <= 12; ++i) { a *= s2; sum += a / (double)(2 * i + 1); }
+    return 2.0 * sum + (double)e * AI_LN2;
+}
+double pow(double x, double y)
+{
+    if (y == 0.0) return 1.0;
+    if (x == 0.0) return y > 0 ? 0.0 : __builtin_huge_val();
+    if (x < 0.0) return __builtin_nan("");
+    return exp(y * log(x));
+}
+double fmod(double x, double y)
+{
+    if (y == 0.0) return __builtin_nan("");
+    double q = x / y;
+    if (q > 9e15 || q < -9e15) return x;
+    return x - (double)(int64_t)q * y;
+}
 DIR *opendir(const char *name) { (void)name; errno = ENOENT; return (DIR *)0; }
 struct dirent *readdir(DIR *d) { (void)d; return (struct dirent *)0; }
 int closedir(DIR *d) { (void)d; return 0; }

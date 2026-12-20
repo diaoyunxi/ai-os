@@ -64,6 +64,8 @@ jobs:
       - name: Build model volume (real GGUF on a second FAT32 disk)
         run: |
           tools/ci-cross-check.sh >/dev/null
+          echo "::notice::cross ELF: $(readelf -h build/user/gguf_infer.elf | grep 'Entry point') size=$(stat -c%s build/user/gguf_infer.elf)"
+          echo "::notice::exp disasm: $(objdump -d build/user/gguf_infer.elf | sed -n '/<exp>:/,/^$/p' | head -5 | tr '\n' '|')"
           python3 tools/test_isa_baseline.py --allow-sse build/user/*.elf
           python3 tools/mkimage.py build/model.img --size 64 \
             --file /TINY.GGUF build/tiny.gguf \
@@ -214,6 +216,7 @@ jobs:
               2>build/qemu.err
             QRC=$?
             set -e
+            echo "::notice::fault symbol: $(python3 tools/ci_fault_symbol.py build/serial.log build/user/gguf_infer.elf)"
             echo "::notice::QEMU rc=$QRC serial=$(wc -c < build/serial.log)B debugcon=$(wc -c < build/debugcon.log)B stderr=$(wc -c < build/qemu.err)B"
             echo "::notice::qemu.err: $(tr '\n' '|' < build/qemu.err)"
             echo "::notice::exceptions: $(grep -E 'check_exception|#GP|#PF|#UD|Triple' build/qemu_int.log | tail -12 | tr '\n' '|')"
