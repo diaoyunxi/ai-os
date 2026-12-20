@@ -216,8 +216,10 @@ CI 冒烟列为硬标记。这是首次"真实模型文件 → 上游 ggml 量�
 连续暴露出三处用户态运行时地基问题并已修复：① sysroot libc 的
 `heap_grow` 第二次增长时误把新空闲块起点写成堆起点 `g_heap_lo`（应为
 本次 SBRK 返回的 `old`），整个堆被重新声明为空闲、覆盖已分配块的头；
-② `malloc` 增加 free-list 元数据范围校验，坏链整体作废并重新向 SBRK
-要页（`make test-heap` 含污染自愈回归，13 checks）；③ `proc_sys_sbrk`
+② `malloc` 每轮向 `SBRK(0)` 查询内核真实 break，只认可
+`[g_heap_lo, brk)` 内的 free 块；块指针或 size 一旦被越界写放大到超出
+实际映射的页，整链作废并重新要页（`make test-heap` 含污染/放大 size
+两种自愈回归，15 checks）；③ `proc_sys_sbrk`
 在 syscall 里改写**当前 cr3** 的页表后既 `invlpg` 每页、又重载进程 cr3
 全量刷新，避免展开 2MiB 大页时残留的 supervisor/大页 TLB 条目让用户态
 第一次写新堆页就 #PF。加载阶段靠之后的 CR3 切换刷新，故只有运行时扩堆

@@ -214,20 +214,27 @@ void *malloc(size_t n)
 {
     if (!n) return (void *)0;
     size_t need = (n + BLK_HDR + 15) & ~(size_t)15;
+    /* 只信任内核实际映射到的堆范围：向 SBRK(0) 查询真实 brk（inc=0 时
+       内核不改 break）。用户态记录的 g_heap_hi 或 free 块的 size 一旦被
+       任何越界写污染，就会出现「声称有大块、实际页未映射」的脱节，
+       malloc 切块写 tail 头时直接 #PF。以 brk 为准可自愈。 */
     for (int retry = 0; retry < 2; ++retry) {
+        uint64_t brk = ai_syscall3(AI_SYS_SBRK, 0, 0, 0);
+        uint8_t *heap_end = (uint8_t *)(uintptr_t)brk;
+        if (heap_end < g_heap_lo) { g_heap_lo = 0; g_free = (struct block *)0; }
         for (struct block *f = g_free; f; f = f->next) {
             /* 元数据被覆盖时（例如相邻静态区越界写碰到了 free list），
                块指针可能落在堆外甚至是未映射页；继续解引用会 #PF。
                只认可 [g_heap_lo, g_heap_hi) 内的块，否则丢弃整条链并
                重新向 SBRK 要页（下面 heap_grow 会重建）。 */
-            if ((uint8_t *)f < g_heap_lo ||
-                (uint8_t *)f + BLK_HDR > g_heap_hi) {
+            if (!g_heap_lo || (uint8_t *)f < g_heap_lo ||
+                (uint8_t *)f + BLK_HDR > heap_end) {
                 g_free = (struct block *)0;
                 break;
             }
             uint64_t sz = BLK_SIZE(f);
-            if ((uint8_t *)f + sz > g_heap_hi) {
-                g_free = (struct block *)0;   /* size 声明越界：整链作废 */
+            if ((uint8_t *)f + sz > heap_end) {
+                g_free = (struct block *)0;   /* size 声明超过真实 break：整链作废 */
                 break;
             }
             if (sz < need) continue;

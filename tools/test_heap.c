@@ -87,6 +87,14 @@ int main(void)
     if (z) z[999] = 0x44;
     CHECK(z && z[999] == 0x44, "recovered block writable");
     free(z);
+    /* 模拟 free 块的 size 被越界写放大到远超内核真实 break：
+       malloc 必须以 SBRK(0) 查到的 brk 为准丢弃坏链并重新要页。 */
+    if (g_free) g_free->size = (uint64_t)(1u << 20) & ~BLK_USED;
+    uint8_t *w = (uint8_t *)malloc(1000);
+    CHECK(w != 0, "heap rejects block whose size exceeds real brk");
+    if (w) w[999] = 0x55;
+    CHECK(w && w[999] == 0x55, "rebuilt block writable");
+    free(w);
     printf("libc heap: %s (%d checks, %d failures, %d SBRK grows)\n",
            fail ? "FAIL" : "PASS", pass + fail, fail, g_grows);
     return fail ? 1 : 0;
