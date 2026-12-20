@@ -20,6 +20,7 @@
 #include "ggml-quants.h"
 #include "ggml-cpu/quants.h"
 #include "quant_ref.h"
+#include <ai/syscall.h>
 
 #define TENSOR_MAX 32
 #define GGUF_ALIGN 32
