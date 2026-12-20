@@ -206,9 +206,10 @@ static int heap_grow(size_t need)
     if ((uint8_t *)b + BLK_HDR > hi) return -1;
     b->size = (uint64_t)(hi - (uint8_t *)b) & ~BLK_USED;
     b->next = b->prev = 0;
-    /* 不跨 grow 段合并：每个 free 块的 size 严格等于本次 SBRK 实际映射的
-       字节数，杜绝「size 被放大到超出内核真实 break」的脱节（实机 #PF 根因）。
-       free() 仍会把块还回链上，段内合并由 coalesce 完成。 */
+    /* 丢弃旧链后再登记新段：旧链里任何被越界写放大过 size 的块都要作废，
+       否则 malloc 仍可能选中它、切块 tail 写到从未映射的地址（实机 #PF 根因）。
+       每个 free 块的 size 因此严格等于某次 SBRK 实际映射的字节数。 */
+    g_free = (struct block *)0;
     fl_insert(b);
     return 0;
 }
@@ -220,7 +221,11 @@ void *malloc(size_t n)
     /* g_heap_hi 由 heap_grow 严格设为本次 SBRK 实际映射的上界，free 块
        也只覆盖各自那一段；不依赖任何可能被越界写放大的全局 size。 */
     for (int retry = 0; retry < 2; ++retry) {
-        uint8_t *heap_end = g_heap_hi;
+        /* 双保险：向内核查真实 break（inc=0 是纯查询，不改页表），任何声称
+           超出它的 free 块都不可信。 */
+        uint64_t brk = ai_syscall3(AI_SYS_SBRK, 0, 0, 0);
+        uint8_t *heap_end = (uint8_t *)(uintptr_t)brk;
+        if (heap_end < g_heap_hi) heap_end = g_heap_hi;
         if (heap_end < g_heap_lo) { g_heap_lo = 0; g_free = (struct block *)0; }
         for (struct block *f = g_free; f; f = f->next) {
             /* 元数据被覆盖时（例如相邻静态区越界写碰到了 free list），
