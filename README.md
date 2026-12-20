@@ -212,6 +212,18 @@ GGUF v3 容器（3 张量 / 5 KV / 32 字节数据对齐），并**独立用 Pyt
 CI 冒烟列为硬标记。这是首次"真实模型文件 → 上游 ggml 量化算子 → token"
 端到端闭环，但仍限于单步贪心解码。
 
+**P6 实机暴露的底层修复**：让 21 KiB 的 Q6_K 模型文件在 ring3 被读入，
+连续暴露出三处用户态运行时地基问题并已修复：① sysroot libc 的
+`heap_grow` 第二次增长时误把新空闲块起点写成堆起点 `g_heap_lo`（应为
+本次 SBRK 返回的 `old`），整个堆被重新声明为空闲、覆盖已分配块的头；
+② `malloc` 增加 free-list 元数据范围校验，坏链整体作废并重新向 SBRK
+要页（`make test-heap` 含污染自愈回归，13 checks）；③ `proc_sys_sbrk`
+在 syscall 里改写**当前 cr3** 的页表后既 `invlpg` 每页、又重载进程 cr3
+全量刷新，避免展开 2MiB 大页时残留的 supervisor/大页 TLB 条目让用户态
+第一次写新堆页就 #PF。加载阶段靠之后的 CR3 切换刷新，故只有运行时扩堆
+会暴露。实机诊断确认 `sbrk` 收到的 inc 与 free 块 sz 完全一致、
+`malloc` 返回 0x489020、`pid=3 exit(0)`，异常只剩预期内的隔离自检 #PF。
+
 **仍未完成**：llama.cpp/ggml-base 其余本体（计算图/后端/GGUF 加载器）编译、
 多步逐 token 一致验证、tokenizer/KV cache/采样器、mmap 的按需分页（当前是一次性读入物理页）、
 多核/真线程/futex、完整 libstdc++ 与异常、任意 GGUF 模型加载

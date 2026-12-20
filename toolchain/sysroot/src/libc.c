@@ -188,7 +188,6 @@ static int heap_grow(size_t need)
 {
     uint64_t inc = (need + PAGE_SZ - 1) & ~(PAGE_SZ - 1);
     uint64_t old = ai_syscall3(AI_SYS_SBRK, (uint64_t)(int64_t)inc, 0, 0);
-    printf("heap: grow need=%d inc=%d old=%p\n", (int)need, (int)inc, (void *)(uintptr_t)old);
     if (old == 0 || old == (uint64_t)-1) return -1;
     /* SBRK 单调不减；若 lo/hi 被覆盖成无关值，以本次返回值为准重起堆。 */
     if (!g_heap_lo || (uint8_t *)(uintptr_t)old < g_heap_lo ||
@@ -227,9 +226,6 @@ void *malloc(size_t n)
                 break;
             }
             uint64_t sz = BLK_SIZE(f);
-            printf("heap: pick need=%d f=%p sz=%d lo=%p hi=%p\n",
-                   (int)need, (void *)f, (int)sz,
-                   (void *)g_heap_lo, (void *)g_heap_hi);
             if ((uint8_t *)f + sz > g_heap_hi) {
                 g_free = (struct block *)0;   /* size 声明越界：整链作废 */
                 break;
