@@ -238,7 +238,20 @@ int vm_check_user(struct vm_space *s, uint64_t va, uint64_t len)
     uint64_t end = va + len;
     for (uint64_t p = va & ~0xfffULL; p < end; p += VM_PAGE) {
         uint32_t f = 0;
-        if (vm_lookup(s, p, (uint64_t *)0, &f) || !(f & VM_U)) return -1;
+        int lr = vm_lookup(s, p, (uint64_t *)0, &f);
+        if (lr || !(f & VM_U)) {
+            extern void console_puts(const char *);
+            extern void console_put_hex(uint64_t);
+            static int diag;
+            if (diag++ < 4) {
+                console_puts("vm_check_user FAIL va="); console_put_hex(p);
+                console_puts(" lr="); console_put_hex((uint64_t)(int64_t)lr);
+                console_puts(" f="); console_put_hex(f);
+                console_puts(" cr3="); console_put_hex(s->cr3);
+                console_puts("\n");
+            }
+            return -1;
+        }
     }
     return 0;
 }
