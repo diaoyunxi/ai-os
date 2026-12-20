@@ -454,6 +454,12 @@ int vsnprintf(char *buf, size_t max, const char *fmt, va_list ap)
         ++f;
         int longness = 0;
         if (*f == 'l') { longness = 1; ++f; if (*f == 'l') { longness = 2; ++f; } }
+        /* z/j/t 对应 size_t/intmax_t/ptrdiff_t，本 ABI 均为 64 位，按 long
+           取 va_arg；h/hh 的实参仍按 int 传递，忽略修饰符即可。
+           缺 z 时 %zu 会落进 else 分支输出 "%zu" 且不消费参数，导致后续
+           %d 全部错位（P14 实机标记 "byte-diff=36" 的根因）。 */
+        else if (*f == 'z' || *f == 'j' || *f == 't') { longness = 1; ++f; }
+        else if (*f == 'h') { ++f; if (*f == 'h') ++f; }
         int upper = 0, sign = 0;
         char c = *f++;
         if (c == 's') {

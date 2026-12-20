@@ -268,6 +268,11 @@ test-freestanding-math:
 	$(BUILD)/test_freestanding_math
 
 # P14：上游 ggml-base 本体（ggml.c/ggml-alloc.c/ggml-backend.cpp）交叉编译与真实 cgraph 测试
+test-vsnprintf:
+	$(CC) -O2 -std=gnu11 -DAI_HOST_SYSCALL_STUB -I . -I toolchain/sysroot/include -I include \
+		tools/test_vsnprintf.c -Wl,--allow-multiple-definition -o $(BUILD)/test_vsnprintf
+	$(BUILD)/test_vsnprintf
+
 test-ggml-base:
 	$(PYTHON) tools/make_ggml_base_ref.py
 	mkdir -p $(BUILD)/ggml_base_objs

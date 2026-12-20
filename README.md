@@ -420,6 +420,16 @@ row_size/type_name`），再用上游 `ggml_quantize_chunk(Q4_0)` 产出 36 字�
 `[ustack_top - PROC_USTACK, ustack_top]` 判定：栈区与内核地址无交集，
 直接放行，不放松任何越权检查；其余地址仍走逐页 `vm_check_user`。
 
+**P14 真正根因：`vsnprintf` 不支持 `z`/`j`/`t`/`h` 长度修饰符**。
+56/57 告警与串口无关：sysroot `vsnprintf` 遇到 `%zu` 时把 `z` 当作
+转换符落进 else 分支输出字面量 `%zu`、且**不消费 va_arg**，后面的 `%d`
+因此读到了 `size_t qn` 而不是 `qdiff`，实机打印成
+`byte-diff=36`（甚至 `%zu` 字面量），与 CI 断言的 `byte-diff=0` 不匹配。
+现在 `z/j/t` 按 64 位 `long` 取参、`h/hh` 忽略（实参仍按 int 传递），
+并新增 `make test-vsnprintf`（6 项：多 `%zu` 交错 `%d`、`ll`/`l`、
+`j/z/t`、`h/hh`、`s/x/p/%%`）。两次"串口等待上限"的误判方向已回退为
+统一的 4096 次有界等待。
+
 **仍未完成**：`ggml-cpu` 后端本体（`ggml-cpu.c`/`ops.cpp`）与上游计算图
 执行、`gguf.cpp` 加载器、`llama.cpp` 上层；主流架构（Llama/Qwen 等）的
 完整算子族与更多量化类型（当前 Q4_0 与 Q6_K/Q8_K 点积路径）、共享页缓存
