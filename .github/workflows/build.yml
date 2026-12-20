@@ -55,8 +55,8 @@ jobs:
               echo "::endgroup::"
             else
               echo "::error::make $t failed"
-              grep -aiE 'error:|fatal|FAIL|undefined reference|No such file|Permission denied' /tmp/mk.log | tail -30 | while IFS= read -r l; do echo "::error::$l"; done
-              tail -12 /tmp/mk.log | while IFS= read -r l; do echo "::error::tail: $l"; done
+              tail -60 /tmp/mk.log | while IFS= read -r l; do echo "::error::log: $l"; done
+              echo "::error::refdiff: $(git -c safe.directory=$PWD diff -- user/gguf_upstream_ref.h | head -30 | tr '\n' '|')"
               echo "::endgroup::"
               exit 1
             fi
