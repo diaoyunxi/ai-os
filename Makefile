@@ -267,6 +267,15 @@ test-freestanding-math:
 		-Wl,--allow-multiple-definition -o $(BUILD)/test_freestanding_math
 	$(BUILD)/test_freestanding_math
 
+# P12：通用 GGUF BPE tokenizer（byte-level BPE / 独立 Python 参考）
+test-bpe:
+	$(PYTHON) tools/make_bpe_gguf.py
+	$(CC) -O2 -std=gnu11 -I include -I user \
+		tools/test_bpe_host.c user/bpe_tokenizer.c user/gguf_loader.c \
+		-o $(BUILD)/test_bpe
+	$(BUILD)/test_bpe $(BUILD)/bpe_tok.gguf
+	$(GIT) diff --exit-code -- user/bpe_ref.h
+
 # P11：通用加载器与独立 Python 解析器交叉验证（覆盖全部现有 GGUF 文件）
 test-gguf-loader:
 	$(PYTHON) tools/make_tiny_gguf.py >/dev/null
@@ -275,6 +284,7 @@ test-gguf-loader:
 	$(PYTHON) tools/make_tf_gguf.py >/dev/null 2>&1 || true
 	$(PYTHON) tools/make_llama_gguf.py >/dev/null 2>&1 || true
 	$(PYTHON) tools/make_llama_specs.py >/dev/null 2>&1 || true
+	$(PYTHON) tools/make_bpe_gguf.py >/dev/null 2>&1 || true
 	$(PYTHON) tools/gguf_expect.py
 	$(CC) -O2 -std=gnu11 -I include -I user -I $(BUILD) \
 		tools/test_gguf_loader_host.c user/gguf_loader.c \

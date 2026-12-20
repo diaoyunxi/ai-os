@@ -215,6 +215,46 @@ int gguf_array_str(const struct gguf *g, const char *key, uint64_t idx,
     return 0;
 }
 
+/* ARRAY 定长标量元素偏移：只支持 elem_bytes 能确定的类型 */
+static uint64_t array_elem_size(uint32_t type)
+{
+    switch (type) {
+    case GGUF_TYPE_UINT8: case GGUF_TYPE_INT8: case GGUF_TYPE_BOOL: return 1;
+    case GGUF_TYPE_UINT16: case GGUF_TYPE_INT16: return 2;
+    case GGUF_TYPE_UINT32: case GGUF_TYPE_INT32: case GGUF_TYPE_FLOAT32: return 4;
+    case GGUF_TYPE_UINT64: case GGUF_TYPE_INT64: case GGUF_TYPE_FLOAT64: return 8;
+    default: return 0;
+    }
+}
+uint64_t gguf_array_elem_off(const struct gguf *g, const char *key, uint64_t idx)
+{
+    const struct gguf_kv *k = kv_find(g, key);
+    if (!k || k->type != GGUF_TYPE_ARRAY || idx >= k->count) return 0;
+    uint64_t sz = array_elem_size(k->elem_type);
+    if (!sz) return 0;
+    uint64_t off = k->elem_off + idx * sz;
+    if (off + sz > g->size) return 0;
+    return off;   /* 0 不可能合法：文件头 magic 占 0..3 */
+}
+int gguf_array_f32(const struct gguf *g, const char *key, uint64_t idx, float *out)
+{
+    const struct gguf_kv *k = kv_find(g, key);
+    if (!k || !out || k->elem_type != GGUF_TYPE_FLOAT32) return -1;
+    uint64_t o = gguf_array_elem_off(g, key, idx);
+    if (!o) return -1;
+    *out = rdf32(g->base + o);
+    return 0;
+}
+int gguf_array_i32(const struct gguf *g, const char *key, uint64_t idx, int32_t *out)
+{
+    const struct gguf_kv *k = kv_find(g, key);
+    if (!k || !out || k->elem_type != GGUF_TYPE_INT32) return -1;
+    uint64_t o = gguf_array_elem_off(g, key, idx);
+    if (!o) return -1;
+    *out = (int32_t)rd32(g->base + o);
+    return 0;
+}
+
 const struct gguf_tensor *gguf_tensor(const struct gguf *g, const char *name)
 {
     if (!g || !name) return (const struct gguf_tensor *)0;

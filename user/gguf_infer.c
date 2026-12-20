@@ -11,6 +11,7 @@ int ai_transformer_run(const char *path, char *report, size_t cap);
 int ai_llama_run(const char *path, char *report, size_t cap);
 int ai_demand_probe(const char *path);
 int ai_llama_generic_run(const char *path, int spec, char *report, size_t cap);
+int ai_bpe_run(const char *path, char *report, size_t cap);
 int main(void)
 {
     static char report[8192];
@@ -59,6 +60,14 @@ int main(void)
         int lt = ai_llama_run(lpaths[i], report, sizeof(report));
         printf("%s", report);
         if (lt >= 0) break;
+    }
+    /* P12：通用 GGUF BPE tokenizer（byte-level BPE，独立 Python 参考） */
+    static const char *bpaths[] = { "1:/BPE_TOK.GGUF", "0:/BPE_TOK.GGUF",
+                                    "2:/BPE_TOK.GGUF", 0 };
+    for (int i = 0; bpaths[i]; ++i) {
+        int bt = ai_bpe_run(bpaths[i], report, sizeof(report));
+        printf("%s", report);
+        if (bt == 0) break;
     }
     /* P11：通用 GGUF 加载器 + 元数据驱动双规格 Llama 推理 */
     static const char *ga[] = { "1:/TINY_LLA.GGUF", "0:/TINY_LLA.GGUF", 0 };

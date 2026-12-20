@@ -335,10 +335,29 @@ GGUF KV 类型 10（UINT64，8 字节），正确是 6（FLOAT32，4 字节）�
 最新 CI 四 job 全绿、**48/48 串口标记命中**，两个规格的通用推理、
 P10 按需分页探针、P9 及之前所有探针全部在 QEMU/OVMF 的 ring3 跑通。
 
+**P12：通用 GGUF BPE tokenizer**。此前只有最长前缀贪心匹配；现在
+`user/bpe_tokenizer.c` 实现完整 byte-level BPE：GPT-2 `bytes_to_unicode`
+映射、`L+/N+/[^LNW]+/W+` 预分词、按 `merges` 的 rank 反复合并相邻 pair、
+词表查 id，decode 逆映射回 UTF-8 字节流并按 `token_type` 跳过 CONTROL。
+全部来自 GGUF 元数据（`tokenizer.ggml.{model,tokens,scores,merges,
+token_type,bos/eos/unk_token_id,add_bos_token}`），无任何词表硬编码。
+加载器补上 ARRAY 定长标量元素 API（`gguf_array_f32/i32/elem_off`）。
+
+`tools/make_bpe_gguf.py` 做**真实 BPE 训练**（语料预分词 → 频次统计 →
+90 次贪心合并），产出 164 词的词表与完整 GGUF；同时用独立 Python
+encode/decode 为 6 段文本（含中文、标点、数字、空格）生成期望 id 序列。
+`make test-bpe` 宿主比对 66 个 id 与 6 次精确往返还原；实机交叉进
+`gguf_infer.elf`，CI 把 `AI OS BPE tokenizer: PASS` 升为硬断言。
+`test-gguf-loader` 顺带纳入该文件，交叉验证扩到 8 文件 / 90 张量 /
+90 KV / **531 项**。
+
+预分词用的是 GPT-2 regex 的等价简化（省略缩写词特例与 `\s+(?!\S)`），
+C 与 Python 两侧同规则独立实现，验证有效；完整 regex 引擎尚未实现。
+
 **仍未完成**：llama.cpp/ggml-base 其余本体（计算图/后端/GGUF 加载器）编译、
 主流架构（Llama/Qwen 等）的算子族与张量命名、量化权重（当前加载器能解析
 张量 info 但推理仍只吃 F32）、共享页缓存与写回（mmap 现为私有只读按需分页）、
-完整 BPE tokenizer、多核/真线程/futex、
+完整正则预分词器（当前为 GPT-2 类别简化版）、多核/真线程/futex、
 完整 libstdc++ 与异常。
 
 ## AI Shell（仿 zsh 的 aish）

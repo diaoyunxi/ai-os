@@ -63,6 +63,10 @@ int gguf_array_info(const struct gguf *g, const char *key,
                     uint32_t *elem_type, uint64_t *count);
 int gguf_array_str(const struct gguf *g, const char *key, uint64_t idx,
                    char *out, size_t cap);
+/* ARRAY 的第 idx 个元素在文件内的偏移（定长标量用），长度由 elem_bytes 决定 */
+uint64_t gguf_array_elem_off(const struct gguf *g, const char *key, uint64_t idx);
+int gguf_array_f32(const struct gguf *g, const char *key, uint64_t idx, float *out);
+int gguf_array_i32(const struct gguf *g, const char *key, uint64_t idx, int32_t *out);
 
 const struct gguf_tensor *gguf_tensor(const struct gguf *g, const char *name);
 /* 返回张量数据指针；只接受能算出字节数的类型，且做逐项越界校验 */
