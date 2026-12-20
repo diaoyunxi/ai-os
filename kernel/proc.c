@@ -252,6 +252,19 @@ uint64_t sched_frame(uint64_t frame_rsp)
         }
         return 0;                 /* 本来就在 idle，正常返回本次中断 */
     }
+    /* 临时诊断：限量打印每次上下文切换，定位 idle 流为何不恢复 */
+    {
+        static int swlog;
+        if (swlog < 14) {
+            ++swlog;
+            console_puts("sched: sw cur=");
+            console_put_u64(g_cur ? (uint64_t)g_cur->pid : 0);
+            console_puts(" cs="); console_put_hex(f->cs);
+            console_puts(" next=");
+            console_put_u64(next ? (uint64_t)next->pid : 0);
+            console_puts("\n");
+        }
+    }
     if (!g_cur) {
         /* 只在真正离开内核 idle 时记录返回点，并复制帧到私有副本。
            idle 期间的其它中断不改动二者，避免把 kmain 的执行帧改写成
