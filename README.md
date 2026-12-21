@@ -491,6 +491,18 @@ file 127），实机升为 5 条 CI 硬断言；`ci-cross-check.sh` 目标 ABI �
 途中修掉一处 GGUF 规范偏差：`make_llama_specs.py` 把
 `general.alignment` 写成 `V_U64`，上游加载器明确要求 `u32`，已改。
 
+**P16 实机修复：freestanding crt0 执行 `.init_array`**。上游 `gguf.cpp` 的
+`GGUF_TYPE_SIZE` / `GGUF_TYPE_NAME` 是全局 `std::map`，由 gcc 生成的
+`_GLOBAL__sub_I_*` 构造函数填表；宿主回归有 glibc csu 自动调用，AI OS
+的 `crt0.S` 原来直接 `call main`，两个 map 全零 → 上游加载器把 KV size
+算成 0、按错位偏移解析出巨型字符串，实机表现为连续 #PF 后 #DF / Triple
+fault、开机探针一行未出。现在链接脚本把 `.init_array` 显式放进 `.data`
+并导出 `__init_array_start/end`，`crt0.S` 在进 `main` 前逐个调用构造
+函数（`rbx`/`r12` 为 callee-saved，跨调用安全）。另修宿主回归：不链接
+mini-std 版 `cxxabi.o`，其 weak typeinfo vtable 空数组会在 ubuntu-latest
+链接器下覆盖 libstdc++ 强定义导致段错误，宿主直接用 libstdc++ 完整异常
+ABI，目标 ABI 才用降级桩。
+
 **仍未完成**：`llama.cpp` 上层（模型加载与 `llama-cli` 全链路）、可选 CPU repack 后端与 SIMD 变体；主流架构（Llama/Qwen 等）的
 完整算子族与更多量化类型（当前 Q4_0 与 Q6_K/Q8_K 点积路径）、共享页缓存
 与写回（mmap 现为私有只读按需分页）、完整正则预分词器（当前为 GPT-2

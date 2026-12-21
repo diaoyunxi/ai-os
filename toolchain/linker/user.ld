@@ -11,7 +11,13 @@ SECTIONS
     . = ALIGN(0x1000);
     .rodata : { *(.rodata .rodata.*) }
     . = ALIGN(0x1000);
-    .data : { *(.data .data.*) }
+    .data : {
+        *(.data .data.*)
+        . = ALIGN(8);
+        __init_array_start = .;
+        KEEP(*(.init_array .init_array.*))
+        __init_array_end = .;
+    }
     . = ALIGN(0x1000);
     .bss : { *(.bss .bss.*) *(COMMON) }
     /DISCARD/ : { *(.eh_frame) *(.note .note.*) *(.comment) *(.interp) }
