@@ -16,6 +16,7 @@ int ai_quant_llama_run(const char *path, char *report, size_t cap);
 int ai_ggml_base_run(char *report, size_t cap);
 int ai_ggml_cpu_graph_run(char *report, size_t cap);
 int ai_gguf_upstream_run(const char *path, char *report, size_t cap);
+int ai_upstream_graph_run(const char *path, char *report, size_t cap);
 int main(void)
 {
     static char report[8192];
@@ -24,6 +25,15 @@ int main(void)
     int bt0 = ai_ggml_base_run(baserep, sizeof(baserep));
     printf("%s", baserep);
     if (bt0) printf("AI OS ggml-base: FAIL (%d)\n", bt0);
+    /* P17：上游 gguf.cpp 加载器 -> 上游 ggml-cpu 计算图 端到端 */
+    static char ugrep[8192];
+    static const char *ugpaths[] = { "1:/UP_GRAPH.GGUF", "0:/UP_GRAPH.GGUF",
+                                    "2:/UP_GRAPH.GGUF", 0 };
+    for (int i = 0; ugpaths[i]; ++i) {
+        int gp = ai_upstream_graph_run(ugpaths[i], ugrep, sizeof(ugrep));
+        printf("%s", ugrep);
+        if (gp == 0) break;
+    }
     /* P16：未修改的上游 gguf.cpp 加载器解析真实 GGUF（buffer + file 双路径） */
     static char gurep[8192];
     static const char *gupaths[] = { "1:/TINY_LLA.GGUF", "0:/TINY_LLA.GGUF",

@@ -328,6 +328,23 @@ test-gguf-upstream:
 	$(GIT) diff --exit-code -- user/gguf_upstream_ref.h || \
 	  { echo "gguf upstream ref drift:"; $(GIT) diff -- user/gguf_upstream_ref.h | head -40; exit 1; }
 
+# P17：上游 gguf.cpp 加载器 -> 上游 ggml-cpu 计算图端到端
+# 复用 test-gguf-upstream 编好的上游全套 .o，只补两个测试 .o。
+test-upstream-graph:
+	$(PYTHON) tools/make_upstream_graph.py
+	$(MAKE) test-gguf-upstream > /dev/null
+	$(CC) -O2 -std=gnu11 $(UPSTREAM_INC) -D_GNU_SOURCE -DAI_GGML_BASE_PRESENT \
+		-c tools/test_upstream_graph_host.c \
+		-o $(BUILD)/gguf_upstream_objs/tools_test_upstream_graph_host.c.o
+	$(CC) -O2 -std=gnu11 $(UPSTREAM_INC) -D_GNU_SOURCE -DAI_GGML_BASE_PRESENT \
+		-c user/upstream_graph_test.c \
+		-o $(BUILD)/gguf_upstream_objs/user_upstream_graph_test.c.o
+	@# 去掉 P16 的宿主 main，避免两个 main 冲突
+	rm -f $(BUILD)/gguf_upstream_objs/tools_test_gguf_upstream_host.c.o
+	g++ -O2 $(BUILD)/gguf_upstream_objs/*.o -o $(BUILD)/test_upstream_graph -lm -lpthread
+	$(BUILD)/test_upstream_graph $(BUILD)/upstream_graph.gguf
+	$(GIT) diff --exit-code -- user/upstream_graph_ref.h
+
 test-ggml-cpu:
 	$(PYTHON) tools/make_ggml_cpu_ref.py
 	mkdir -p $(BUILD)/ggml_cpu_objs

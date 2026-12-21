@@ -525,6 +525,23 @@ sbrk/按需补页同模式），避免上一进程 cr3 里已登记的用户 R-X
 libstdc++ 强定义导致段错误，宿主测试改由 libstdc++ 提供异常 ABI，
 目标 ABI 编译仍用降级桩。
 
+**P17：上游加载器 → 上游计算图端到端**。把 P15/P16 两块原件真正串成
+llama.cpp 上层「模型加载 → 计算图 → 执行」的最小等价链路，全程未修改上游
+源码：`gguf_init_from_file(..., {.ctx=&model})` 由上游 `gguf.cpp` 自建
+`ggml_context`、分配 i8 blob 张量、读入整个张量数据区、为每个 GGUF tensor
+info 创建 `ggml_tensor` 并指向 blob 偏移；`ggml_get_tensor()` 取回上游张量
+指针后，另开图 ctx 用上游 `ggml.c` 建 7 节点 cgraph，再由上游
+`ggml-cpu.c` + `ops.cpp` 的 `ggml_graph_plan`/`ggml_graph_compute` 执行。
+
+`tools/make_upstream_graph.py` 生成 3 张量 / 7 KV 的真实 GGUF，并**按规范
+重新解析自己写出的文件**用纯 double 重实现 7 个算子；C 侧逐项比对元数据
+（版本/KV/张量 type、ne、size、offset、alignment）与 24 个输出。
+`make test-upstream-graph` 宿主回归 **45 检查 0 失败、24/24（max_err
+1e-7）**，实机升为 4 条 CI 硬断言。途中修了生成器的数据区布局：上游
+`gguf_init_from_reader` 用 `GGML_PAD(ggml_nbytes, alignment)` 累加
+`ctx->size` 并要求 `info.offset` 严格等于累加值，之前只在张量**开头**对齐
+会让 144 字节的张量后少 16 字节 padding，blob 读取失败。
+
 **仍未完成**：`llama.cpp` 上层（模型加载与 `llama-cli` 全链路）、可选 CPU repack 后端与 SIMD 变体；主流架构（Llama/Qwen 等）的
 完整算子族与更多量化类型（当前 Q4_0 与 Q6_K/Q8_K 点积路径）、共享页缓存
 与写回（mmap 现为私有只读按需分页）、完整正则预分词器（当前为 GPT-2

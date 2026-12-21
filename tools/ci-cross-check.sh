@@ -81,7 +81,7 @@ build "$OUT/shell.elf" gcc -std=gnu11 \
 build "$OUT/gguf_infer.elf" gcc -std=gnu11 -D_GNU_SOURCE -DGGML_CPU_GENERIC -DAI_GGML_BASE_PRESENT \
     "$TMP"/ggml-backend.cpp.o "$TMP"/ggml-threading.cpp.o \
     "$TMP"/ggml-cpu_*.o "$TMP/cxxabi.o" "$TMP/gguf.o" \
-    "$ROOT/user/gguf_upstream_test.c" \
+    "$ROOT/user/gguf_upstream_test.c" "$ROOT/user/upstream_graph_test.c" \
     "$ROOT/third_party/ggml/src/ggml.c" \
     "$ROOT/third_party/ggml/src/ggml-alloc.c" \
     "$ROOT/third_party/ggml/src/ggml-cpu/ggml-cpu.c" \

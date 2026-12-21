@@ -84,7 +84,8 @@ jobs:
             --file /TINY_LLA.GGUF build/tiny_llama_a.gguf \
             --file /TINY_LLB.GGUF build/tiny_llama_b.gguf \
             --file /BPE_TOK.GGUF build/bpe_tok.gguf \
-            --file /Q4_LLAMA.GGUF build/tiny_llama_q4.gguf > /tmp/mkimage.log 2>&1; then
+            --file /Q4_LLAMA.GGUF build/tiny_llama_q4.gguf \
+            --file /UP_GRAPH.GGUF build/upstream_graph.gguf > /tmp/mkimage.log 2>&1; then
             echo "::error::mkimage.py failed"
             tail -20 /tmp/mkimage.log | while IFS= read -r l; do echo "::error::mkimage: $l"; done
             exit 1
@@ -133,6 +134,7 @@ jobs:
             build/tiny_llama_b.gguf
             build/bpe_tok.gguf
             build/tiny_llama_q4.gguf
+            build/upstream_graph.gguf
             assets/fb_preview.png
             kernel/font_data.c
 
@@ -322,6 +324,11 @@ jobs:
           ND=$(grep -cF "usercall: demand page" build/smoke.log || true)
           (( ND >= 3 )) || { echo "::error::expected >=3 demand page faults, got $ND"; exit 1; }
           echo "::notice::demand page faults seen: $ND"
+          check "upstream model graph: PASS (45 checks, 0 failures)"
+          grep -qF "upstream model graph: PASS (45 checks, 0 failures)" build/smoke.log || \
+            { echo "::error::upstream gguf.cpp loader -> ggml-cpu graph did not pass on target"; exit 1; }
+          check "upstream graph values vs independent Python ref: PASS (24/24"
+          check "AI OS upstream model: gguf.cpp loader + ggml.c graph + ggml-cpu backend PASS (7 nodes, 24 values)"
           check "gguf upstream loader: PASS (254 checks, 0 failures)"
           grep -qF "gguf upstream loader: PASS (254 checks, 0 failures)" build/smoke.log || \
             { echo "::error::upstream gguf.cpp loader did not pass on target"; exit 1; }
