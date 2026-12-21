@@ -62,6 +62,9 @@ inline string operator+(const string &a, const char *b){ string r(a); r+=b; retu
 inline string operator+(const char *a, const string &b){ string r(a); r+=b; return r; }
 inline bool operator==(const string &a,const string &b){ return a.compare(b)==0; }
 inline bool operator==(const string &a,const char *b){ return a.compare(b)==0; }
+inline bool operator==(const char *a,const string &b){ return b.compare(a)==0; }
+inline bool operator!=(const string &a,const char *b){ return a.compare(b)!=0; }
+inline bool operator!=(const char *a,const string &b){ return b.compare(a)!=0; }
 inline bool operator!=(const string &a,const string &b){ return a.compare(b)!=0; }
 inline bool operator<(const string &a,const string &b){ return a.compare(b)<0; }
 inline string to_string(long long v){ char b[32]; int k=0; if(!v)b[k++]='0'; if(v<0){v=-v;}

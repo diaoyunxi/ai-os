@@ -569,6 +569,25 @@ info 创建 `ggml_tensor` 并指向 blob 偏移；`ggml_get_tensor()` 取回上�
 `-include type_traits` 解决上游头里 static_assert 早于 `<algorithm>`
 间接带入 `<type_traits>` 的顺序问题——**编译配置，非源码补丁**。
 
+**P19：llama.cpp 架构元数据层本体**。再 vendored 同 commit **未修改**的
+`src/llama-arch.cpp`(1703 行 / 122 KB)、`llama-arch.h`、`llama-ext.h`、
+`llama-impl.h`：4 张静态 `std::map`（189 架构名、321 KV 名、427 张量名、
+422 张量 info）、8 个架构分类函数，以及 `LLM_KV`/`LLM_TN` 张量名构造器。
+这是 `llama_model_loader` 把 GGUF 键映射到内部枚举时实际用的那张表。
+
+`tools/make_llama_arch_ref.py` **不编译任何 C 代码**，直接解析上游源码文本
+里的 4 个枚举、`ggml.h` 的 `enum ggml_op`（含显式赋值）、4 张表与 8 个
+分类函数的 switch case / default 分支，再用纯 Python 重实现 `::format` 的
+`%s/%d` 语义算出期望字符串。C 侧逐项比对 `llama_arch_all/name/
+from_string/kv_name`、`LLM_KV`、`LLM_TN`、`llm_tensor_info_for` 与全部
+189×8 个分类结果，宿主回归 **2988 检查 0 失败**，实机升为 3 条 CI 硬断言。
+
+配套补 mini-std 的 `<set>`、`map::at`、pair 结构化绑定所需的
+`tuple_size/tuple_element` 与 `const char* == string`；`::format` 由
+`user/llama_arch_compat.cpp` 提供（sysroot vsnprintf，**配套实现不是上游
+源码**，上游 `llama-impl.cpp` 与 mmap/logging 绑定过深未引入）。4 张静态表
+在 crt0 的 `.init_array` 里构造，复用 P16 打通的上游全局 map 初始化路径。
+
 **仍未完成**：`llama.cpp` 上层（模型加载与 `llama-cli` 全链路）、可选 CPU repack 后端与 SIMD 变体；主流架构（Llama/Qwen 等）的
 完整算子族与更多量化类型（当前 Q4_0 与 Q6_K/Q8_K 点积路径）、共享页缓存
 与写回（mmap 现为私有只读按需分页）、完整正则预分词器（当前为 GPT-2

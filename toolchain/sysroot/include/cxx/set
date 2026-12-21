@@ -1,0 +1,19 @@
+#pragma once
+#include <vector>
+#include <algorithm>
+namespace std {
+/* 上游 llama-arch.h 包含 <set>（本对齐 commit 未实际实例化），
+   mini-std 提供 vector-backed 的最小有序集合语义。 */
+template <class T, class C = void*> class set {
+    vector<T> d_;
+public:
+    set() = default;
+    size_t size() const { return d_.size(); }
+    bool empty() const { return d_.empty(); }
+    void clear() { d_.clear(); }
+    void insert(const T &v) { for (auto &x : d_) if (x == v) return; d_.push_back(v); }
+    bool count(const T &v) const { for (auto &x : d_) if (x == v) return true; return false; }
+    auto begin() { return d_.begin(); } auto end() { return d_.end(); }
+    auto begin() const { return d_.begin(); } auto end() const { return d_.end(); }
+};
+}

@@ -332,6 +332,23 @@ test-gguf-upstream:
 # 复用 test-gguf-upstream 编好的上游全套 .o，只补两个测试 .o。
 # P18：上游 llama.cpp 的 llama-hparams.cpp（未修改）逐方法回归
 # 复用 test-gguf-upstream 编好的上游 ggml / gguf .o 提供 ggml_abort 等符号。
+# P19：上游 llama.cpp 的 llama-arch.cpp（未修改）4 张表 + 8 个分类器回归
+test-llama-arch:
+	$(PYTHON) tools/make_llama_arch_ref.py
+	$(MAKE) test-gguf-upstream > /dev/null
+	@LLINC="-I third_party/llama.cpp/include -I third_party/llama.cpp/src"; \
+	for f in third_party/llama.cpp/src/llama-arch.cpp user/llama_arch_compat.cpp \
+		user/llama_arch_test.cpp tools/test_llama_arch_host.cpp; do \
+		g++ -O2 -std=c++17 $(UPSTREAM_INC) $$LLINC -D_GNU_SOURCE \
+			-DAI_GGML_BASE_PRESENT -include type_traits \
+			-c $$f -o $(BUILD)/gguf_upstream_objs/$$(echo $$f | tr / _).o || exit 1; \
+	done
+	@# 只留本阶段的 main
+	rm -f $(BUILD)/gguf_upstream_objs/tools_test_gguf_upstream_host.c.o
+	g++ -O2 $(BUILD)/gguf_upstream_objs/*.o -o $(BUILD)/test_llama_arch -lm -lpthread
+	$(BUILD)/test_llama_arch
+	$(GIT) diff --exit-code -- user/llama_arch_ref.h
+
 test-llama-hparams:
 	$(PYTHON) tools/make_llama_hparams_ref.py
 	$(MAKE) test-gguf-upstream > /dev/null

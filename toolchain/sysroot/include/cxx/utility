@@ -11,3 +11,24 @@ template <class T> T&& forward(typename remove_reference<T>::type& t) { return s
 template <class T> T&& forward(typename remove_reference<T>::type&& t) { return static_cast<T&&>(t); }
 template <class T> void swap(T &a, T &b) { T t = static_cast<T&&>(a); a = static_cast<T&&>(b); b = static_cast<T&&>(t); }
 }
+
+/* 上游 llama-arch.cpp 的 llm_arch_all() 用 C++17 结构化绑定
+   `for (const auto & [arch, _] : LLM_ARCH_NAMES)` 遍历 std::map，
+   对 pair 的结构化绑定需要 tuple_size/tuple_element 特化。 */
+namespace std {
+template <class T> struct tuple_size;
+template <size_t I, class T> struct tuple_element;
+template <class A, class B> struct tuple_size<pair<A,B>>
+    : integral_constant<size_t, 2> {};
+template <size_t I, class A, class B> struct tuple_element<I, pair<A,B>>;
+template <class A, class B> struct tuple_element<0, pair<A,B>> { using type = A; };
+template <class A, class B> struct tuple_element<1, pair<A,B>> { using type = B; };
+template <size_t I, class A, class B>
+constexpr typename tuple_element<I, pair<A,B>>::type & get(pair<A,B> &p) {
+    if constexpr (I == 0) return p.first; else return p.second;
+}
+template <size_t I, class A, class B>
+constexpr const typename tuple_element<I, pair<A,B>>::type & get(const pair<A,B> &p) {
+    if constexpr (I == 0) return p.first; else return p.second;
+}
+}

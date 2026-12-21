@@ -14,6 +14,9 @@
 - `src/llama-hparams.h` —— 模型超参结构（含
   `static_assert(std::is_trivially_copyable<llama_hparams>)`）
 - `src/llama-hparams.cpp` —— 30+ 个超参计算方法的真实实现
+- `src/llama-arch.h`、`src/llama-arch.cpp`(1703 行) —— 架构名 / KV 键 /
+  张量名 4 张静态表与 8 个架构分类函数
+- `src/llama-ext.h`、`src/llama-impl.h` —— 上述源码的依赖头
 
 ## 编译说明
 
@@ -27,4 +30,9 @@
 其余依赖头（`ggml.h`、`ggml-cpu.h`、`ggml-backend.h`、`ggml-opt.h`、
 `gguf.h`）来自同 commit 的 `third_party/ggml/include/`。
 
-验证链路见主 README 的 P18 段与 `tools/make_llama_hparams_ref.py`。
+P19 另需 mini-std 的 `<set>`、`map::at`、pair 的结构化绑定
+`tuple_size/tuple_element`、`operator==(const char*, const string&)`；
+`::format()` 由 `user/llama_arch_compat.cpp` 提供配套实现（上游
+`llama-impl.cpp` 与 mmap/logging 周边绑定过深，未 vendored），已如实标注。
+
+验证链路见主 README 的 P18/P19 段与 `tools/make_llama_*_ref.py`。

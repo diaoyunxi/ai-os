@@ -82,6 +82,16 @@ g++ "${CXXFLAGS[@]}" "${TARGET_FLAGS[@]}" "${INC[@]}" \
     -D_GNU_SOURCE -DAI_GGML_BASE_PRESENT -include type_traits \
     -c "$ROOT/user/llama_hparams_test.cpp" -o "$TMP/llama_hparams_test.o"
 
+# P19：llama.cpp 的 llama-arch.cpp（未修改，1703 行 / 122 KB），
+# 4 张静态 std::map 在 crt0 的 .init_array 里构造（P16 已打通）。
+echo "==> compile upstream llama.cpp llama-arch.cpp for AI OS"
+for f in "$ROOT/third_party/llama.cpp/src/llama-arch.cpp" \
+         "$ROOT/user/llama_arch_compat.cpp" "$ROOT/user/llama_arch_test.cpp"; do
+    g++ "${CXXFLAGS[@]}" "${TARGET_FLAGS[@]}" "${INC[@]}" \
+        -D_GNU_SOURCE -DAI_GGML_BASE_PRESENT -include type_traits \
+        -c "$f" -o "$TMP/$(basename "$f" | tr . _).o"
+done
+
 echo "==> compile mini_std.elf (C++17 mini-std, no libstdc++)"
 g++ "${CXXFLAGS[@]}" "${TARGET_FLAGS[@]}" "${INC[@]}" \
     "$ROOT/user/mini_std.cpp" "$ROOT/toolchain/sysroot/src/cxxabi.cpp" \
@@ -95,6 +105,8 @@ build "$OUT/gguf_infer.elf" gcc -std=gnu11 -D_GNU_SOURCE -DGGML_CPU_GENERIC -DAI
     "$TMP"/ggml-backend.cpp.o "$TMP"/ggml-threading.cpp.o \
     "$TMP"/ggml-cpu_*.o "$TMP/cxxabi.o" "$TMP/gguf.o" \
     "$TMP/llama_hparams.o" "$TMP/llama_hparams_test.o" \
+    "$TMP/llama-arch_cpp.o" "$TMP/llama_arch_compat_cpp.o" \
+    "$TMP/llama_arch_test_cpp.o" \
     "$ROOT/user/gguf_upstream_test.c" "$ROOT/user/upstream_graph_test.c" \
     "$ROOT/third_party/ggml/src/ggml.c" \
     "$ROOT/third_party/ggml/src/ggml-alloc.c" \

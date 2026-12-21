@@ -18,6 +18,7 @@ int ai_ggml_cpu_graph_run(char *report, size_t cap);
 int ai_gguf_upstream_run(const char *path, char *report, size_t cap);
 int ai_upstream_graph_run(const char *path, char *report, size_t cap);
 int ai_llama_hparams_run(char *report, size_t cap);
+int ai_llama_arch_run(char *report, size_t cap);
 int main(void)
 {
     static char report[8192];
@@ -26,6 +27,13 @@ int main(void)
     int bt0 = ai_ggml_base_run(baserep, sizeof(baserep));
     printf("%s", baserep);
     if (bt0) printf("AI OS ggml-base: FAIL (%d)\n", bt0);
+    /* P19：上游 llama.cpp llama-arch.cpp 的 4 张表 + 8 个分类器 */
+    {
+        static char arep[8192];
+        int ap = ai_llama_arch_run(arep, sizeof(arep));
+        printf("%s", arep);
+        (void)ap;
+    }
     /* P18：上游 llama.cpp llama-hparams.cpp 的 30+ 个方法逐项回归 */
     {
         static char hprep[8192];

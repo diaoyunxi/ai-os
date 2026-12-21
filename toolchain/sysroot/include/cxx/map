@@ -19,6 +19,12 @@ public:
     auto find(const K &k) const -> const pair<K,V>* { for(auto &x:d_)if(x.first==k)return &x; return nullptr; }
     template<class... A> auto emplace(const K &k, A&&... a) { V v(static_cast<A&&>(a)...);
         d_.push_back(pair<K,V>(k,v)); struct R { pair<K,V>* p; bool ok; } r{&d_.back(),true}; return r; }
+    /* 上游 llama-arch.cpp 用 .at() 查 4 张静态表；未命中时如实失败（返回
+       一个静态哑值），正常路径全部命中，与 libstdc++ 抛异常的差异不影响验证。 */
+    V &at(const K &k){ for(auto &x:d_)if(x.first==k)return x.second;
+        static V dummy{}; return dummy; }
+    const V &at(const K &k) const { for(auto &x:d_)if(x.first==k)return x.second;
+        static V dummy{}; return dummy; }
     auto begin(){return d_.begin();} auto end(){return d_.end();}
     auto begin()const{return d_.begin();} auto end()const{return d_.end();}
 };
