@@ -333,6 +333,13 @@ test-gguf-upstream:
 # P18：上游 llama.cpp 的 llama-hparams.cpp（未修改）逐方法回归
 # 复用 test-gguf-upstream 编好的上游 ggml / gguf .o 提供 ggml_abort 等符号。
 # P19：上游 llama.cpp 的 llama-arch.cpp（未修改）4 张表 + 8 个分类器回归
+# mini-std::map 的 find/end 语义（P19 实机 #PF 防复发）
+test-mini-map:
+	g++ -O2 -std=c++17 -nostdinc++ -I toolchain/sysroot/include/cxx \
+		-I toolchain/sysroot/include tools/test_mini_map.cpp \
+		-o $(BUILD)/test_mini_map
+	$(BUILD)/test_mini_map
+
 test-llama-arch:
 	$(PYTHON) tools/make_llama_arch_ref.py
 	$(MAKE) test-gguf-upstream > /dev/null

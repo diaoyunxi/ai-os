@@ -15,8 +15,12 @@ public:
     void clear(){ d_.clear(); }
     V &operator[](const K &k){ for(auto &x:d_)if(x.first==k)return x.second;
         d_.push_back(pair<K,V>(k,V())); return d_.back().second; }
-    auto find(const K &k) -> pair<K,V>* { for(auto &x:d_)if(x.first==k)return &x; return nullptr; }
-    auto find(const K &k) const -> const pair<K,V>* { for(auto &x:d_)if(x.first==k)return &x; return nullptr; }
+    /* 必须返回 end() 哨兵而不是 nullptr：上游 llama-arch.cpp 的
+       llm_arch_name 用 `auto it = M.find(k); if (it == M.end()) ...` 判定，
+       返回 nullptr 会被当成「命中」并解引用 it->second -> 实机 #PF(0x8)。
+       这是 P19 实机崩溃的根因。 */
+    auto find(const K &k) -> pair<K,V>* { for(auto &x:d_)if(x.first==k)return &x; return d_.end(); }
+    auto find(const K &k) const -> const pair<K,V>* { for(auto &x:d_)if(x.first==k)return &x; return d_.end(); }
     template<class... A> auto emplace(const K &k, A&&... a) { V v(static_cast<A&&>(a)...);
         d_.push_back(pair<K,V>(k,v)); struct R { pair<K,V>* p; bool ok; } r{&d_.back(),true}; return r; }
     /* 上游 llama-arch.cpp 用 .at() 查 4 张静态表；未命中时如实失败（返回

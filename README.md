@@ -588,6 +588,14 @@ from_string/kv_name`、`LLM_KV`、`LLM_TN`、`llm_tensor_info_for` 与全部
 源码**，上游 `llama-impl.cpp` 与 mmap/logging 绑定过深未引入）。4 张静态表
 在 crt0 的 `.init_array` 里构造，复用 P16 打通的上游全局 map 初始化路径。
 
+**P19 实机修复：mini-std `map::find` 必须返回 `end()` 哨兵**。上游
+`llm_arch_name` 用 `auto it = M.find(arch); if (it == M.end()) return
+"unknown";` 判定未命中；mini-std 之前返回 `nullptr`，被当成命中后解引用
+`it->second`，实机 #PF `rip=llama_arch_name+0x35 fault_addr=0x8`。现未命中
+返回 `d_.end()`，并加 `make test-mini-map` 8 项回归（宿主与迭代语义）进 CI。
+定位靠 `tools/ci_fault_symbol.py` 把串口 rip 映射到 CI 自己的 ELF 符号，
+配套给 P19 探针加分步进度标记。
+
 **仍未完成**：`llama.cpp` 上层（模型加载与 `llama-cli` 全链路）、可选 CPU repack 后端与 SIMD 变体；主流架构（Llama/Qwen 等）的
 完整算子族与更多量化类型（当前 Q4_0 与 Q6_K/Q8_K 点积路径）、共享页缓存
 与写回（mmap 现为私有只读按需分页）、完整正则预分词器（当前为 GPT-2
