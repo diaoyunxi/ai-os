@@ -49,7 +49,7 @@ jobs:
           echo "::notice::entries: ELF=$(readelf -h build/bootx64.so | grep 'Entry point') PE=$(objdump -f build/BOOTX64.EFI | grep -i 'start address')"
           echo "::notice::PE sections: $(objdump -h build/BOOTX64.EFI | grep -E '^ *[0-9]+ ' | tr '\n' '|')"
           for t in test-net test-wifi test-wifi-flow test-fs test-shell \
-                   test-persist test-proc test-pmm test-vm-fallback test-lfn test-gs test-libm test-ggml-scalar test-ggml-upstream test-ggml-vecdot test-quant-infer test-step-infer test-transformer test-llama test-llama-generic test-bpe test-quant-llama test-ggml-base test-demand-probe test-freestanding-math test-heap test-usercall test-gguf test-efi test-gguf-loader test-vsnprintf test-ggml-cpu test-gguf-upstream; do
+                   test-persist test-proc test-pmm test-vm-fallback test-lfn test-gs test-libm test-ggml-scalar test-ggml-upstream test-ggml-vecdot test-quant-infer test-step-infer test-transformer test-llama test-llama-generic test-bpe test-quant-llama test-ggml-base test-demand-probe test-freestanding-math test-heap test-usercall test-gguf test-efi test-gguf-loader test-vsnprintf test-ggml-cpu test-gguf-upstream test-fat-pread; do
             echo "::group::$t"
             if make "$t" > /tmp/mk.log 2>&1; then
               echo "::endgroup::"

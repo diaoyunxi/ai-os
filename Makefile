@@ -148,6 +148,16 @@ test-fs:
 	python3 tools/check_test_fs.py
 
 # shell 核心 host 语义测试（历史/变量/别名/管道/重定向/补全/glob）
+# P16：fat_pread 连续簇快路径 + FAT 扇区缓存的宿主回归
+test-fat-pread:
+	$(PYTHON) tools/make_fat_pread_img.py
+	$(CC) -O1 -g -std=gnu11 -Wall -Wextra -Wno-unused-parameter \
+		-I include -I kernel -I kernel/fs \
+		tools/test_fat_pread.c kernel/fs/blkdev.c kernel/fs/vfs.c \
+		kernel/fs/fat.c kernel/fs/ext.c kernel/fs/ntfs.c \
+		-o $(BUILD)/test_fat_pread
+	$(BUILD)/test_fat_pread $(BUILD)/fatpread.img $(BUILD)/fatpread.bin
+
 test-shell:
 	$(CC) -O1 -g -std=gnu11 -Wall -Wextra -Wno-unused-parameter \
 		-I user tools/test_shell.c user/aish_core.c -o $(BUILD)/test_shell

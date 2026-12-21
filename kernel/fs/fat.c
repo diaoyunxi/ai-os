@@ -28,6 +28,16 @@ struct fat_priv {
 static uint8_t secbuf[8192];
 static uint8_t clbuf[65536];       /* 单簇最大 64 KiB */
 static uint8_t fatbuf[4096];       /* 单 FAT 扇区（bps <= 4096） */
+/* FAT 扇区缓存：fat_pread 沿簇链跳偏移、contiguity 检查时会对同一 FAT
+   扇区反复 fat_get（每扇区 128 个 FAT32 表项）。无缓存时 290 KiB GGUF
+   的一次按偏移读就要几百次 PIO 读扇区，上游 gguf.cpp 按字段回调读取
+   会把整个 QEMU 冒烟窗口耗光。写 FAT 后由 fat_set 失效。 */
+static struct {
+    const struct volume *v;
+    uint64_t sec;
+    uint8_t data[4096];
+    int valid;
+} g_fat_cache;
 
 static uint16_t rd16(const uint8_t *p) { return (uint16_t)(p[0] | (p[1] << 8)); }
 static uint32_t rd32(const uint8_t *p)
@@ -120,7 +130,14 @@ uint32_t fat_get(struct volume *v, uint32_t c)
     if (f->type == 12) { off = (uint64_t)c * 3 / 2; sec = (uint32_t)(off / f->bps); idx = (uint32_t)(off % f->bps); }
     else if (f->type == 16) { sec = (c * 2) / f->bps; idx = (c * 2) % f->bps; }
     else { sec = (c * 4) / f->bps; idx = (c * 4) % f->bps; }
-    if (f_rs(v, f->fat_start + sec, fatbuf, f->bps)) return fat_eoc(f);
+    if (g_fat_cache.valid && g_fat_cache.v == v && g_fat_cache.sec == sec) {
+        fs_memcpy(fatbuf, g_fat_cache.data, f->bps);
+    } else {
+        if (f_rs(v, f->fat_start + sec, fatbuf, f->bps)) return fat_eoc(f);
+        g_fat_cache.v = v; g_fat_cache.sec = sec;
+        fs_memcpy(g_fat_cache.data, fatbuf, f->bps);
+        g_fat_cache.valid = 1;
+    }
     uint32_t val;
     if (f->type == 12) {
         val = (uint32_t)fatbuf[idx] | ((uint32_t)(idx + 1 < f->bps ? fatbuf[idx+1] : 0) << 8);
@@ -168,6 +185,7 @@ static int fat_set(struct volume *v, uint32_t c, uint32_t val)
             wr32(fatbuf + idx, old | (val & 0x0fffffffu));
         }
         if (f_ws(v, s, fatbuf, f->bps)) return -1;
+        g_fat_cache.valid = 0;      /* 表项已改，缓存作废 */
     }
     return 0;
 }
@@ -609,10 +627,33 @@ static int fat_pread(struct volume *v, const char *path, uint64_t off,
     uint64_t want64 = e.size - off < len ? e.size - off : len;
     uint32_t want = (uint32_t)want64;
     uint32_t c = e.clus;
-    uint64_t skip = off;
-    for (int guard = 0; c && c < fat_bad(f) && skip >= f->cluster_size && guard < 1000000; ++guard) {
-        skip -= f->cluster_size;
+    uint64_t skip = (uint64_t)(off % f->cluster_size);
+    uint32_t skip_clusters = (uint32_t)(off / f->cluster_size);
+    uint32_t need_clusters = (uint32_t)((skip + want + f->cluster_size - 1) / f->cluster_size);
+    uint32_t total = skip_clusters + need_clusters;
+    /* 快路径：镜像生成器按递增簇号分配。先核实所需簇链连续，再一次多扇区
+       读，避免逐簇 cluster_read + fat_get（与 chain_read 的快路径同理）。 */
+    uint32_t cc = e.clus;
+    int contiguous = 1;
+    for (uint32_t i = 0; i < total; ++i) {
+        if (cc < 2 || cc >= fat_bad(f)) { contiguous = 0; break; }
+        if (i + 1 < total) {
+            uint32_t nx = fat_get(v, cc);
+            if (nx >= fat_bad(f) || nx != cc + 1) { contiguous = 0; break; }
+            cc = nx;
+        }
+    }
+    if (contiguous && total) {
+        if (!vol_read_bytes(v, cluster_off(f, e.clus) + off, buf, want)) {
+            if (got) *got = want;
+            return 0;
+        }
+    }
+    /* 慢路径：碎片簇，沿链跳到起点后逐簇拷贝 */
+    c = e.clus;
+    for (int guard = 0; c && c < fat_bad(f) && skip_clusters && guard < 1000000; ++guard) {
         c = fat_get(v, c);
+        --skip_clusters;
     }
     uint32_t n = 0;
     uint8_t *out = buf;

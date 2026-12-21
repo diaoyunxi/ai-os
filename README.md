@@ -503,6 +503,15 @@ mini-std 版 `cxxabi.o`，其 weak typeinfo vtable 空数组会在 ubuntu-latest
 链接器下覆盖 libstdc++ 强定义导致段错误，宿主直接用 libstdc++ 完整异常
 ABI，目标 ABI 才用降级桩。
 
+**P16 实机收尾：FAT 按偏移读性能**。`gguf_init_from_file` 会让上游按字段
+回调几百次小偏移读；`fat_pread` 原来每次都从首簇沿链走到目标簇，逐簇
+`cluster_read` + `fat_get`（每个 FAT 表项一次 PIO 读扇区），290 KiB GGUF 的
+一次读就是上千次 PIO，冒烟窗口被耗光（QEMU 跑到 timeout、探针一行未出）。
+现在 `fat_pread` 先核实所需簇链连续、再一次多扇区读（与 `chain_read` 快路径
+同理），并给 `fat_get` 加 FAT 扇区缓存（每扇区 128 个 FAT32 表项，写 FAT 后
+失效）。`make test-fat-pread` 用 200 KiB 文件在 13 个偏移 × 4 种长度上做
+**54 项**逐字节比对（含簇内/跨簇/跨 FAT 扇区/接近 EOF）与整文件读回归。
+
 **仍未完成**：`llama.cpp` 上层（模型加载与 `llama-cli` 全链路）、可选 CPU repack 后端与 SIMD 变体；主流架构（Llama/Qwen 等）的
 完整算子族与更多量化类型（当前 Q4_0 与 Q6_K/Q8_K 点积路径）、共享页缓存
 与写回（mmap 现为私有只读按需分页）、完整正则预分词器（当前为 GPT-2
