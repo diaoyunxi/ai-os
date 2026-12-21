@@ -51,6 +51,19 @@ int main(void)
     snprintf(b, sizeof(b), "%s:%x:%p:%%", "ok", 255, (void *)0xabc);
     CHECK(!strcmp(b, "ok:ff:0xabc:%"), "s/x/p/%% intact");
 
+    /* P17：精度与 %f 必须真实渲染并消费 double，不输出字面量 "%.5f" */
+    snprintf(b, sizeof(b), "x=%.5f w=%.5f", 0.5 * 0.644217687237691, 0.24455);
+    CHECK(!strcmp(b, "x=0.32211 w=0.24455"), "%.5f renders and consumes double");
+    printf("fmt: %s\n", b);
+
+    snprintf(b, sizeof(b), "err=%.7f n=%d", 0.0000001, 24);
+    CHECK(!strcmp(b, "err=0.0000001 n=24"), "%.7f precision, no arg shift");
+    printf("fmt: %s\n", b);
+
+    snprintf(b, sizeof(b), "%f/%.2f/%zu/%d", 1.25, -3.14159, (size_t)9, 7);
+    CHECK(!strcmp(b, "1.250000/-3.14/9/7"), "default %f precision + mixed conversions");
+    printf("fmt: %s\n", b);
+
     printf("vsnprintf formats: %s (%d checks, %d failures)\n",
            fail ? "FAIL" : "PASS", pass, fail);
     return fail ? 1 : 0;

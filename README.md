@@ -542,6 +542,15 @@ info 创建 `ggml_tensor` 并指向 blob 偏移；`ggml_get_tensor()` 取回上�
 `ctx->size` 并要求 `info.offset` 严格等于累加值，之前只在张量**开头**对齐
 会让 144 字节的张量后少 16 字节 padding，blob 读取失败。
 
+**P17 收尾：sysroot `vsnprintf` 补精度与 `%f`**。实机串口一度出现
+`blob x[0]=%.5f`、`max_err=%.7f` 字面量——`vsnprintf` 只认长度修饰符，
+`%.5f` 的 `.` 落进 else 分支输出格式串且不消费 `va_arg`，诊断数值失真并
+让后续参数错位（与 P14 的 `%zu` 同源）。现按 `%[flags][width][.precision]
+[length]conv` 解析，`f/F/e/E/g/G` 消费 double 并以定点渲染（默认 6 位、
+最多 18 位），`make test-vsnprintf` 从 6 项扩到 **9 项**；CI 加断言
+`blob x[0]=0.32211 w[0]=0.24455`、`max_err=0.0000001`，并显式拒绝串口里
+再出现任何 `%.5f` / `%.7f` 字面量。
+
 **仍未完成**：`llama.cpp` 上层（模型加载与 `llama-cli` 全链路）、可选 CPU repack 后端与 SIMD 变体；主流架构（Llama/Qwen 等）的
 完整算子族与更多量化类型（当前 Q4_0 与 Q6_K/Q8_K 点积路径）、共享页缓存
 与写回（mmap 现为私有只读按需分页）、完整正则预分词器（当前为 GPT-2

@@ -452,6 +452,20 @@ int vsnprintf(char *buf, size_t max, const char *fmt, va_list ap)
     while (*f && p < end) {
         if (*f != '%') { *p++ = *f++; continue; }
         ++f;
+        /* 标准格式顺序：%[flags][width][.precision][length]conv。
+           之前只认 length，遇到 "%.5f" 会把 '.' 落进 else 分支输出字面量
+           且不消费 va_arg，实机诊断文本变成 "x[0]=%.5f"、max_err=%.7f
+           （P17 串口实测），后续参数还会错位。 */
+        while (*f == '-' || *f == '+' || *f == ' ' || *f == '#' || *f == '0') ++f;
+        int width = 0;
+        while (*f >= '0' && *f <= '9') { width = width * 10 + (*f++ - '0'); }
+        if (*f == '*') { ++f; (void)va_arg(ap, int); }   /* 宽度由参数给出，暂不填充 */
+        int prec = -1;
+        if (*f == '.') {
+            ++f; prec = 0;
+            if (*f == '*') { ++f; prec = va_arg(ap, int); if (prec < 0) prec = -1; }
+            else while (*f >= '0' && *f <= '9') prec = prec * 10 + (*f++ - '0');
+        }
         int longness = 0;
         if (*f == 'l') { longness = 1; ++f; if (*f == 'l') { longness = 2; ++f; } }
         /* z/j/t 对应 size_t/intmax_t/ptrdiff_t，本 ABI 均为 64 位，按 long
@@ -461,6 +475,7 @@ int vsnprintf(char *buf, size_t max, const char *fmt, va_list ap)
         else if (*f == 'z' || *f == 'j' || *f == 't') { longness = 1; ++f; }
         else if (*f == 'h') { ++f; if (*f == 'h') ++f; }
         int upper = 0, sign = 0;
+        (void)width;
         char c = *f++;
         if (c == 's') {
             const char *s = va_arg(ap, const char *);
@@ -480,6 +495,29 @@ int vsnprintf(char *buf, size_t max, const char *fmt, va_list ap)
             unsigned base = (c == 'o') ? 8 : ((c == 'x' || c == 'X' || c == 'p') ? 16 : 10);
             if (c == 'p' && p + 2 < end) { *p++ = '0'; *p++ = 'x'; }
             put_digits(&p, v, base, upper, 0);
+        } else if (c == 'f' || c == 'F' || c == 'e' || c == 'E' ||
+                   c == 'g' || c == 'G') {
+            /* 定点渲染：e/g 也按 f 输出（上游探针只用 %f / %.Nf），
+               但必须消费 double 参数，否则后续转换全部错位。 */
+            double v = va_arg(ap, double);
+            int pr = prec < 0 ? 6 : (prec > 18 ? 18 : prec);
+            if (v < 0) { *p++ = '-'; v = -v; }
+            if (!(v < 1e18)) { *p++ = 'i'; *p++ = 'n'; *p++ = 'f'; continue; }
+            uint64_t ip = (uint64_t)v;
+            double frac = v - (double)ip;
+            uint64_t scale = 1;
+            for (int k = 0; k < pr; ++k) scale *= 10;
+            uint64_t fp = (uint64_t)(frac * (double)scale + 0.5);
+            if (fp >= scale) { ++ip; fp -= scale; }
+            put_digits(&p, ip, 10, 0, 0);
+            if (pr) {
+                if (p < end) *p++ = '.';
+                char digs[20]; int nd = 0;
+                if (!fp) { digs[nd++] = '0'; }
+                else { while (fp) { digs[nd++] = (char)('0' + fp % 10); fp /= 10; } }
+                for (int k = nd; k < pr && p < end; ++k) *p++ = '0';
+                for (int k = nd - 1; k >= 0 && p < end; --k) *p++ = digs[k];
+            }
         } else if (c == '%') {
             *p++ = '%';
         } else {

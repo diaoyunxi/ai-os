@@ -327,6 +327,12 @@ jobs:
           check "upstream model graph: PASS (45 checks, 0 failures)"
           grep -qF "upstream model graph: PASS (45 checks, 0 failures)" build/smoke.log || \
             { echo "::error::upstream gguf.cpp loader -> ggml-cpu graph did not pass on target"; exit 1; }
+          check "upstream graph: loader built 3 tensors, blob x[0]=0.32211 w[0]=0.24455"
+          if grep -qF '%.5f' build/smoke.log || grep -qF '%.7f' build/smoke.log; then
+            echo "::error::vsnprintf precision leaked a literal format string to serial"
+            exit 1
+          fi
+          check "upstream graph values vs independent Python ref: PASS (24/24, max_err=0.0000001)"
           check "upstream graph values vs independent Python ref: PASS (24/24"
           check "AI OS upstream model: gguf.cpp loader + ggml.c graph + ggml-cpu backend PASS (7 nodes, 24 values)"
           check "gguf upstream loader: PASS (254 checks, 0 failures)"
