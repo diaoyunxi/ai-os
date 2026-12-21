@@ -512,6 +512,19 @@ ABI，目标 ABI 才用降级桩。
 失效）。`make test-fat-pread` 用 200 KiB 文件在 13 个偏移 × 4 种长度上做
 **54 项**逐字节比对（含簇内/跨簇/跨 FAT 扇区/接近 EOF）与整文件读回归。
 
+**P16 实机修复：内核 .bss 不得越过用户加载基址**。上游 gguf.cpp 让探针
+ELF 涨到 1.01 MiB，把 autorun 的静态 ELF 缓冲扩到 2 MiB 后，内核 `.bss`
+尾部被推到 `0x440d00`，越过 `VM_USER_MIN=0x400000`；`vm_init` 还会把该
+2 MiB 大页标成可执行，内核 .bss 与用户 ELF text 段在同一恒等映射地址
+重叠，实机 spawn 后连环 #PF → #DF → Triple fault。现按实际文件大小从
+PMM 动态取页、用完归还，`.bss` 退回 `0x240d00`（与 P15 一致）。同时给
+`load_segments`/`alloc_user_stack` 补上内核 cr3 下的分配保护（与 P14 的
+sbrk/按需补页同模式），避免上一进程 cr3 里已登记的用户 R-X 页被
+`pmm_alloc` 清零时因 CR0.WP=1 触发 #PF。另修宿主回归：mini-std 版
+`cxxabi.o` 的 weak typeinfo vtable 在 ubuntu-latest 链接器下会覆盖
+libstdc++ 强定义导致段错误，宿主测试改由 libstdc++ 提供异常 ABI，
+目标 ABI 编译仍用降级桩。
+
 **仍未完成**：`llama.cpp` 上层（模型加载与 `llama-cli` 全链路）、可选 CPU repack 后端与 SIMD 变体；主流架构（Llama/Qwen 等）的
 完整算子族与更多量化类型（当前 Q4_0 与 Q6_K/Q8_K 点积路径）、共享页缓存
 与写回（mmap 现为私有只读按需分页）、完整正则预分词器（当前为 GPT-2

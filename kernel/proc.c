@@ -162,8 +162,18 @@ int proc_spawn_elf(const char *name, const void *data, uint64_t size)
     p->kstack = pmm_alloc(PROC_KSTACK / VM_PAGE);
     if (!p->vm || !p->kstack) goto fail;
     p->kstack_top = (uint64_t)(uintptr_t)p->kstack + PROC_KSTACK;
-    if (load_segments(p, (const uint8_t *)data, size) ||
-        alloc_user_stack(p)) goto fail;
+#if !defined(AI_PROC_HOST_TEST)
+    /* 与 sbrk / 按需补页同理：spawn 常在 pid=2 刚退出的进程 cr3 下执行，
+       pmm_alloc 清零恒等映射页时可能撞上该进程已登记的用户 R-X 页，
+       CR0.WP=1 下 supervisor 写被拒 -> 连环 #PF。先切内核 cr3 分配。 */
+    vm_activate(vm_kernel_cr3());
+#endif
+    int bad = load_segments(p, (const uint8_t *)data, size) ||
+              alloc_user_stack(p);
+#if !defined(AI_PROC_HOST_TEST)
+    vm_activate(g_cur && g_cur->vm ? g_cur->vm->cr3 : vm_kernel_cr3());
+#endif
+    if (bad) goto fail;
     build_frame(p, eh->entry);
     p->quantum = PROC_QUANTUM;
     p->state = PROC_READY;          /* 资源齐备后才允许调度器选中 */

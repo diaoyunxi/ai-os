@@ -14,6 +14,7 @@
 #include "fb.h"
 #include "cli.h"
 #include "settings.h"
+#include "pmm.h"
 
 struct gdtr {
     uint16_t limit;
@@ -153,22 +154,34 @@ static void fb_num(uint64_t v)
    没有该卷/文件时完全跳过，不改变正常启动行为。 */
 static void autorun_gguf_probe(void)
 {
-    /* P16 上游 gguf.cpp 接入后 ELF 约 1.01 MiB，扩到 2 MiB 留余量。
-       该缓冲位于内核 .bss，由 UEFI 恒等映射覆盖，不占用户地址空间。 */
-    static uint8_t elf[2097152];
+    /* P16：上游 gguf.cpp 接入后探针 ELF 约 1.01 MiB。缓冲不再放内核
+       .bss —— 2 MiB 静态区会把内核镜像尾部推到 0x440d00，越过用户程序
+       加载基址 VM_USER_MIN=0x400000，内核 .bss 与用户 ELF text 段在同一
+       物理/恒等映射地址上重叠（vm_init 还会把该 2MiB 大页标成可执行），
+       实机表现为 spawn 后连环 #PF -> #DF -> Triple fault。改为按实际文件
+       大小从 PMM 动态取页，用完归还；.bss 退回 0x340d00，与 P15 一致。 */
     uint32_t size = 0; int isdir = 0, got = 0;
     if (fs_stat("1:/GGUF_INF.ELF", &size, &isdir) || isdir || !size) {
         console_puts("autorun: stat GGUF_INF.ELF failed\n"); return;
     }
-    if (size > sizeof(elf)) { console_puts("autorun: elf too large\n"); return; }
+    if (size > 2u * 1024u * 1024u) { console_puts("autorun: elf too large\n"); return; }
     if (fs_stat("1:/TINY.GGUF", &size, &isdir) || isdir || !size) {
         console_puts("autorun: stat TINY.GGUF failed\n"); return;
     }
-    if (fs_read_file("1:/GGUF_INF.ELF", elf, sizeof(elf), (uint32_t *)&got) || !got) {
-        console_puts("autorun: read GGUF_INF.ELF failed\n"); return;
+    uint32_t elfsz = 0;
+    if (fs_stat("1:/GGUF_INF.ELF", &elfsz, &isdir) || !elfsz) return;
+    uint64_t pages = ((uint64_t)elfsz + 0xfff) >> 12;
+    uint8_t *elf = (uint8_t *)pmm_alloc(pages);
+    if (!elf) { console_puts("autorun: no pages for ELF buffer\n"); return; }
+    if (fs_read_file("1:/GGUF_INF.ELF", elf, (uint32_t)(pages * 0x1000),
+                     (uint32_t *)&got) || !got) {
+        console_puts("autorun: read GGUF_INF.ELF failed\n");
+        pmm_free(elf, pages); return;
     }
     console_puts("autorun: spawning GGUF inference ring3 probe\n");
+    /* proc_spawn_elf 同步把各 PT_LOAD 复制到独立用户页，返回后不再引用 elf */
     int pid = proc_spawn_elf("gguf_infer", elf, got);
+    pmm_free(elf, pages);
     if (pid < 0) console_puts("autorun: spawn failed\n");
 }
 
