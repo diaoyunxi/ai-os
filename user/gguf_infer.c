@@ -17,6 +17,7 @@ int ai_ggml_base_run(char *report, size_t cap);
 int ai_ggml_cpu_graph_run(char *report, size_t cap);
 int ai_gguf_upstream_run(const char *path, char *report, size_t cap);
 int ai_upstream_graph_run(const char *path, char *report, size_t cap);
+int ai_llama_hparams_run(char *report, size_t cap);
 int main(void)
 {
     static char report[8192];
@@ -25,6 +26,13 @@ int main(void)
     int bt0 = ai_ggml_base_run(baserep, sizeof(baserep));
     printf("%s", baserep);
     if (bt0) printf("AI OS ggml-base: FAIL (%d)\n", bt0);
+    /* P18：上游 llama.cpp llama-hparams.cpp 的 30+ 个方法逐项回归 */
+    {
+        static char hprep[8192];
+        int hp = ai_llama_hparams_run(hprep, sizeof(hprep));
+        printf("%s", hprep);
+        (void)hp;
+    }
     /* P17：上游 gguf.cpp 加载器 -> 上游 ggml-cpu 计算图 端到端 */
     static char ugrep[8192];
     static const char *ugpaths[] = { "1:/UP_GRAPH.GGUF", "0:/UP_GRAPH.GGUF",

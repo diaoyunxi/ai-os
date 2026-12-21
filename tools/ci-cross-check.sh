@@ -26,7 +26,8 @@ TARGET_FLAGS=(-O2 -march=x86-64 -ffreestanding -fno-builtin -fno-pic -fno-pie
               -Wl,--build-id=none)
 INC=(-I "$ROOT/toolchain/sysroot/include" -I "$ROOT/include" -I "$ROOT/user"
      -I "$ROOT/third_party/ggml/include" -I "$ROOT/third_party/ggml/src"
-     -I "$ROOT/third_party/ggml/src/ggml-cpu")
+     -I "$ROOT/third_party/ggml/src/ggml-cpu"
+     -I "$ROOT/third_party/llama.cpp/include" -I "$ROOT/third_party/llama.cpp/src")
 CXXFLAGS=(-std=c++17 -fno-exceptions -fno-rtti -nostdinc++
           -I "$ROOT/toolchain/sysroot/include/cxx")
 
@@ -69,6 +70,18 @@ g++ "${CXXFLAGS[@]}" "${TARGET_FLAGS[@]}" "${INC[@]}" -fexceptions \
     -D_GNU_SOURCE -DAI_GGML_BASE_PRESENT -DGGML_CPU_GENERIC \
     -c "$ROOT/third_party/ggml/src/gguf.cpp" -o "$TMP/gguf.o"
 
+# P18：llama.cpp 上层的 llama-hparams.cpp（同 commit 对齐，未修改）。
+# llama-hparams.h 的 static_assert(is_trivially_copyable) 在其 <algorithm>
+# 间接带入 <type_traits> 之前，故用 -include type_traits 预包含（编译配置，
+# 非源码补丁）；mini-std 用编译器内建实现该 trait。
+echo "==> compile upstream llama.cpp llama-hparams.cpp for AI OS"
+g++ "${CXXFLAGS[@]}" "${TARGET_FLAGS[@]}" "${INC[@]}" \
+    -D_GNU_SOURCE -DAI_GGML_BASE_PRESENT -include type_traits \
+    -c "$ROOT/third_party/llama.cpp/src/llama-hparams.cpp" -o "$TMP/llama_hparams.o"
+g++ "${CXXFLAGS[@]}" "${TARGET_FLAGS[@]}" "${INC[@]}" \
+    -D_GNU_SOURCE -DAI_GGML_BASE_PRESENT -include type_traits \
+    -c "$ROOT/user/llama_hparams_test.cpp" -o "$TMP/llama_hparams_test.o"
+
 echo "==> compile mini_std.elf (C++17 mini-std, no libstdc++)"
 g++ "${CXXFLAGS[@]}" "${TARGET_FLAGS[@]}" "${INC[@]}" \
     "$ROOT/user/mini_std.cpp" "$ROOT/toolchain/sysroot/src/cxxabi.cpp" \
@@ -81,6 +94,7 @@ build "$OUT/shell.elf" gcc -std=gnu11 \
 build "$OUT/gguf_infer.elf" gcc -std=gnu11 -D_GNU_SOURCE -DGGML_CPU_GENERIC -DAI_GGML_BASE_PRESENT \
     "$TMP"/ggml-backend.cpp.o "$TMP"/ggml-threading.cpp.o \
     "$TMP"/ggml-cpu_*.o "$TMP/cxxabi.o" "$TMP/gguf.o" \
+    "$TMP/llama_hparams.o" "$TMP/llama_hparams_test.o" \
     "$ROOT/user/gguf_upstream_test.c" "$ROOT/user/upstream_graph_test.c" \
     "$ROOT/third_party/ggml/src/ggml.c" \
     "$ROOT/third_party/ggml/src/ggml-alloc.c" \

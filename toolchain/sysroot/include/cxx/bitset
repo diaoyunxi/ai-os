@@ -1,0 +1,25 @@
+#pragma once
+#include <stddef.h>
+#include <stdint.h>
+namespace std {
+/* 上游 llama-hparams.h 用 std::bitset<LLAMA_MAX_LAYERS> 记录每层 PLE 标记。
+   mini-std 只需 set/reset/test/flip/count/any/none/size/operator[]。 */
+template <size_t N> class bitset {
+    uint64_t w_[(N + 63) / 64] = {};
+public:
+    bitset() = default;
+    size_t size() const { return N; }
+    bitset &set(size_t i, bool v = true) {
+        if (i < N) { if (v) w_[i>>6] |= 1ULL<<(i&63); else w_[i>>6] &= ~(1ULL<<(i&63)); }
+        return *this;
+    }
+    bitset &reset(size_t i) { return set(i, false); }
+    bitset &flip(size_t i) { if (i < N) w_[i>>6] ^= 1ULL<<(i&63); return *this; }
+    bool test(size_t i) const { return i < N && ((w_[i>>6] >> (i&63)) & 1); }
+    bool operator[](size_t i) const { return test(i); }
+    size_t count() const { size_t n=0; for (size_t j=0;j<(N+63)/64;++j) { uint64_t v=w_[j];
+        while (v) { n += v & 1; v >>= 1; } } return n; }
+    bool any() const { return count() != 0; }
+    bool none() const { return count() == 0; }
+};
+}

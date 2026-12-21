@@ -330,6 +330,31 @@ test-gguf-upstream:
 
 # P17：上游 gguf.cpp 加载器 -> 上游 ggml-cpu 计算图端到端
 # 复用 test-gguf-upstream 编好的上游全套 .o，只补两个测试 .o。
+# P18：上游 llama.cpp 的 llama-hparams.cpp（未修改）逐方法回归
+# 复用 test-gguf-upstream 编好的上游 ggml / gguf .o 提供 ggml_abort 等符号。
+test-llama-hparams:
+	$(PYTHON) tools/make_llama_hparams_ref.py
+	$(MAKE) test-gguf-upstream > /dev/null
+	@LLINC="-I third_party/llama.cpp/include -I third_party/llama.cpp/src"; \
+	g++ -O2 -std=c++17 $(UPSTREAM_INC) $$LLINC -D_GNU_SOURCE \
+		-DAI_GGML_BASE_PRESENT -include type_traits \
+		-c third_party/llama.cpp/src/llama-hparams.cpp \
+		-o $(BUILD)/gguf_upstream_objs/llama_hparams_upstream.cpp.o && \
+	g++ -O2 -std=c++17 $(UPSTREAM_INC) $$LLINC -D_GNU_SOURCE \
+		-DAI_GGML_BASE_PRESENT -include type_traits \
+		-c user/llama_hparams_test.cpp \
+		-o $(BUILD)/gguf_upstream_objs/user_llama_hparams_test.cpp.o && \
+	g++ -O2 -std=c++17 $(UPSTREAM_INC) $$LLINC -D_GNU_SOURCE \
+		-c tools/test_llama_hparams_host.cpp \
+		-o $(BUILD)/gguf_upstream_objs/tools_test_llama_hparams_host.cpp.o
+	@# 只留本阶段的 main
+	rm -f $(BUILD)/gguf_upstream_objs/tools_test_gguf_upstream_host.c.o \
+		$(BUILD)/gguf_upstream_objs/tools_test_upstream_graph_host.c.o \
+		$(BUILD)/gguf_upstream_objs/user_upstream_graph_test.c.o
+	g++ -O2 $(BUILD)/gguf_upstream_objs/*.o -o $(BUILD)/test_llama_hparams -lm -lpthread
+	$(BUILD)/test_llama_hparams
+	$(GIT) diff --exit-code -- user/llama_hparams_ref.h
+
 test-upstream-graph:
 	$(PYTHON) tools/make_upstream_graph.py
 	$(MAKE) test-gguf-upstream > /dev/null

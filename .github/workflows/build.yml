@@ -49,7 +49,7 @@ jobs:
           echo "::notice::entries: ELF=$(readelf -h build/bootx64.so | grep 'Entry point') PE=$(objdump -f build/BOOTX64.EFI | grep -i 'start address')"
           echo "::notice::PE sections: $(objdump -h build/BOOTX64.EFI | grep -E '^ *[0-9]+ ' | tr '\n' '|')"
           for t in test-net test-wifi test-wifi-flow test-fs test-shell \
-                   test-persist test-proc test-pmm test-vm-fallback test-lfn test-gs test-libm test-ggml-scalar test-ggml-upstream test-ggml-vecdot test-quant-infer test-step-infer test-transformer test-llama test-llama-generic test-bpe test-quant-llama test-ggml-base test-demand-probe test-freestanding-math test-heap test-usercall test-gguf test-efi test-gguf-loader test-vsnprintf test-ggml-cpu test-gguf-upstream test-fat-pread test-upstream-graph; do
+                   test-persist test-proc test-pmm test-vm-fallback test-lfn test-gs test-libm test-ggml-scalar test-ggml-upstream test-ggml-vecdot test-quant-infer test-step-infer test-transformer test-llama test-llama-generic test-bpe test-quant-llama test-ggml-base test-demand-probe test-freestanding-math test-heap test-usercall test-gguf test-efi test-gguf-loader test-vsnprintf test-ggml-cpu test-gguf-upstream test-fat-pread test-upstream-graph test-llama-hparams; do
             echo "::group::$t"
             if make "$t" > /tmp/mk.log 2>&1; then
               echo "::endgroup::"
@@ -324,6 +324,11 @@ jobs:
           ND=$(grep -cF "usercall: demand page" build/smoke.log || true)
           (( ND >= 3 )) || { echo "::error::expected >=3 demand page faults, got $ND"; exit 1; }
           echo "::notice::demand page faults seen: $ND"
+          check "llama.cpp upstream hparams: PASS (327 checks, 0 failures)"
+          grep -qF "llama.cpp upstream hparams: PASS (327 checks, 0 failures)" build/smoke.log || \
+            { echo "::error::upstream llama.cpp llama-hparams.cpp did not pass on target"; exit 1; }
+          check "AI OS llama.cpp hparams: upstream llama-hparams.cpp PASS (3 configs, 30+ methods)"
+          check "llama hparams cfg2: 5 layers, 327 checks so far"
           check "upstream model graph: PASS (45 checks, 0 failures)"
           grep -qF "upstream model graph: PASS (45 checks, 0 failures)" build/smoke.log || \
             { echo "::error::upstream gguf.cpp loader -> ggml-cpu graph did not pass on target"; exit 1; }

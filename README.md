@@ -551,6 +551,24 @@ info 创建 `ggml_tensor` 并指向 blob 偏移；`ggml_get_tensor()` 取回上�
 `blob x[0]=0.32211 w[0]=0.24455`、`max_err=0.0000001`，并显式拒绝串口里
 再出现任何 `%.5f` / `%.7f` 字面量。
 
+**P18：llama.cpp 上层本体第一块真实源码**。vendored 与 ggml
+`1b7fc2e` 对齐的 llama.cpp commit `d525f61e`（由 ggml 仓库
+`scripts/sync-llama.last` 反查）：**未修改**的 `include/llama.h`(92 KB)、
+`src/llama-hparams.h`、`src/llama-hparams.cpp`。后者是 `llama_model`
+加载 GGUF 后描述每层超参的结构与 30+ 个计算方法。AI OS ring3 直接调用
+上游 `set_swa_pattern`/`set_recr_pattern`/`n_head`/`n_gqa`/`n_rot`/
+`n_embd_k_gqa(_max)`/`is_swa`/`is_recr`/`has_rope`/`has_kv`/`is_mla`/
+`n_embd_head_k_mla`/`n_embd_r`/`n_embd_s`/`ple_conv_state`/`use_mrope`
+等方法，3 份不同规格模型配置逐层比对。
+
+`tools/make_llama_hparams_ref.py` 按上游 cpp 语义用**纯 Python 独立重算**
+期望值并生成 C 侧初始化宏（只含输入字段，`is_swa_impl`/`is_recr_impl`
+仍由上游 setter 真实计算），`user/llama_hparams_test.cpp` 宿主回归
+**327 检查 0 失败**，实机升为 3 条 CI 硬断言。编译侧补 mini-std 的
+`std::bitset<N>` 与 `is_trivially_copyable`（编译器内建），并用
+`-include type_traits` 解决上游头里 static_assert 早于 `<algorithm>`
+间接带入 `<type_traits>` 的顺序问题——**编译配置，非源码补丁**。
+
 **仍未完成**：`llama.cpp` 上层（模型加载与 `llama-cli` 全链路）、可选 CPU repack 后端与 SIMD 变体；主流架构（Llama/Qwen 等）的
 完整算子族与更多量化类型（当前 Q4_0 与 Q6_K/Q8_K 点积路径）、共享页缓存
 与写回（mmap 现为私有只读按需分页）、完整正则预分词器（当前为 GPT-2
