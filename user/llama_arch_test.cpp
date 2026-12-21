@@ -39,10 +39,12 @@ extern "C" int ai_llama_arch_run(char *report, size_t cap)
 {
     g_rp = report; g_cp = cap; g_checks = g_fails = 0;
     if (report && cap) report[0] = 0;
+    printf("llama arch step: enter\n");
 
     /* 1. 架构枚举表：数量、名字、双向转换 */
     std::vector<llm_arch> all = llama_arch_all();
     CHECK(all.size() == (size_t)AI_P19_N_ARCH_NAMES, "llama_arch_all size");
+    printf("llama arch step: all() done\n");
     REPORT("llama arch: all=%zu arch names=%d kv=%d tensors=%d infos=%d\n",
            all.size(), AI_P19_N_ARCH_NAMES, AI_P19_N_KV_NAMES,
            AI_P19_N_TENSOR_NAMES, AI_P19_N_TENSOR_INFOS);
@@ -63,6 +65,7 @@ extern "C" int ai_llama_arch_run(char *report, size_t cap)
           "llama_arch_from_string unknown");
     CHECK(!strcmp(llama_arch_name((llm_arch)9999), "unknown"), "unknown arch name");
 
+    printf("llama arch step: names done\n");
     /* 2. KV 名：两种架构 × 32 个键，与 Python 重算的期望字符串比对 */
     const llm_arch A[2] = { (llm_arch)AI_P19_ARCH_LLAMA,
                             (llm_arch)AI_P19_ARCH_QWEN3 };
@@ -78,6 +81,7 @@ extern "C" int ai_llama_arch_run(char *report, size_t cap)
                   !strncmp(got3.c_str(), got.c_str(), got.size()), "LLM_KV suffix");
         }
 
+    printf("llama arch step: kv done\n");
     /* 3. 张量名构造器：33 个键 × (bid=3,xid=1) 与 (suffix,bid=2,xid=1) */
     for (int i = 0; i < AI_P19_TNSEL; ++i) {
         llm_tensor t = (llm_tensor)ai_p19_tn_keys[i];
@@ -88,6 +92,7 @@ extern "C" int ai_llama_arch_run(char *report, size_t cap)
         CHECK(n == LLM_TN(A[0])(t, 3, 1), "LLM_TN friend operator==");
     }
 
+    printf("llama arch step: tensor names done\n");
     /* 4. 张量 info：layer / ggml_op 数值 */
     for (int i = 0; i < AI_P19_TISEL; ++i) {
         const llm_tensor_info &ti = llm_tensor_info_for((llm_tensor)ai_p19_ti_keys[i]);
@@ -95,6 +100,7 @@ extern "C" int ai_llama_arch_run(char *report, size_t cap)
         CHECK((unsigned)ti.op == ai_p19_ti_op[i], "tensor info op");
     }
 
+    printf("llama arch step: tensor infos done\n");
     /* 5. 8 个架构分类函数：189 个架构逐个比对 */
     CLASSIFY(llm_arch_is_recurrent);
     CLASSIFY(llm_arch_is_hybrid);
@@ -111,6 +117,7 @@ extern "C" int ai_llama_arch_run(char *report, size_t cap)
               ai_p19_true_llm_arch_supports_mixed_batch[a], "wrapper mixed_batch");
     }
 
+    printf("llama arch step: classifiers done\n");
     REPORT("llama.cpp upstream arch: %s (%d checks, %d failures)\n",
            g_fails ? "FAIL" : "PASS", g_checks, g_fails);
     REPORT("AI OS llama.cpp arch: upstream llama-arch.cpp %s (189 arch, 8 classifiers, 4 tables)\n",
