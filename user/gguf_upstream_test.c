@@ -87,6 +87,7 @@ int ai_gguf_upstream_run(const char *path, char *report, size_t cap)
     g_report = report; g_cap = cap; g_checks = g_fails = 0;
     if (report && cap) report[0] = 0;
 
+    printf("gguf upstream: opening %s\n", path);
     FILE *f = fopen(path, "rb");
     if (!f) { REPORT("gguf upstream: open failed %s\n", path); return -1; }
     if (fseek(f, 0, SEEK_END)) { REPORT("gguf upstream: fseek failed\n"); fclose(f); return -2; }
@@ -98,16 +99,19 @@ int ai_gguf_upstream_run(const char *path, char *report, size_t cap)
     size_t got = fread(buf, 1, (size_t)sz, f);
     fclose(f);
     if (got != (size_t)sz) { REPORT("gguf upstream: short read %zu/%ld\n", got, sz); free(buf); return -5; }
+    printf("gguf upstream: read %ld bytes, init_from_buffer\n", sz);
 
     struct gguf_init_params p = { /* no_alloc */ true, /* ctx */ 0 };
     struct gguf_context *g = gguf_init_from_buffer(buf, (size_t)sz, p);
     CHECK(g != 0, "gguf_init_from_buffer");
     if (g) { verify_meta(g, "buffer"); gguf_free(g); }
+    printf("gguf upstream: buffer done, init_from_file\n");
 
     /* 第二条路径：上游自己的 FILE 读取（fseeko/ftello/ggml_fopen） */
     g = gguf_init_from_file(path, p);
     CHECK(g != 0, "gguf_init_from_file");
     if (g) { verify_meta(g, "file"); gguf_free(g); }
+    printf("gguf upstream: file done\n");
     free(buf);
 
     REPORT("gguf upstream loader: %s (%d checks, %d failures)\n",
