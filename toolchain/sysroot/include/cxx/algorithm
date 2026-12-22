@@ -30,6 +30,9 @@ template <class I> void reverse(I a, I b){ while(a<b && a!=--b) swap(*a++,*b); }
 template <class T> const T &min(const T &a,const T &b){ return a<b?a:b; }
 template <class T> const T &max(const T &a,const T &b){ return b<a?a:b; }
 template <class T> const T &clamp(const T &v,const T &lo,const T &hi){ return v<lo?lo:(hi<v?hi:v); }
+/* P20：llama_chat_builtin_templates 用 std::advance(it, 1) 遍历 map。 */
+template <class I, class D> void advance(I &i, D n){ i += n; }
+template <class I, class O, class F> O transform(I a, I b, O o, F f){ for(;a!=b;++a)*o++=f(*a); return o; }
 template <class I, class T> void fill(I a, I b, const T &v){ for(;a!=b;++a)*a=v; }
 template <class I, class O> O copy(I a, I b, O o){ for(;a!=b;++a)*o++=*a; return o; }
 template <class I, class T> T accumulate(I a, I b, T v){ for(;a!=b;++a)v+=*a; return v; }

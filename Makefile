@@ -340,6 +340,22 @@ test-mini-map:
 		-o $(BUILD)/test_mini_map
 	$(BUILD)/test_mini_map
 
+# P20：上游 llama.cpp llama-chat.cpp（未修改）chat template 层
+# 宿主用 libstdc++ 编译同一份上游源码产出 golden，目标侧用 mini-std 比对。
+test-llama-chat:
+	@LLINC="-I third_party/llama.cpp/include -I third_party/llama.cpp/src $(UPSTREAM_INC)"; \
+	g++ -O2 -std=c++17 -fexceptions $$LLINC -I include -I user \
+		-c third_party/llama.cpp/src/llama-chat.cpp \
+		-o $(BUILD)/llama_chat_host.o && \
+	g++ -O2 -std=c++17 -fexceptions $$LLINC -I include -I user \
+		-c user/llama_chat_test.cpp -o $(BUILD)/llama_chat_test_host.o && \
+	g++ -O2 -std=c++17 -fexceptions $$LLINC -I include -I user \
+		-c tools/test_llama_chat_emit.cpp -o $(BUILD)/test_llama_chat_emit_main.o && \
+	g++ -O2 $(BUILD)/llama_chat_host.o $(BUILD)/llama_chat_test_host.o \
+		$(BUILD)/test_llama_chat_emit_main.o -o $(BUILD)/test_llama_chat_emit
+	$(PYTHON) tools/make_llama_chat_ref.py
+	$(GIT) diff --exit-code -- user/llama_chat_ref.h
+
 test-llama-arch:
 	$(PYTHON) tools/make_llama_arch_ref.py
 	$(MAKE) test-gguf-upstream > /dev/null

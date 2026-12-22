@@ -3,6 +3,7 @@
 #include <utility>
 #include <initializer_list>
 #include <algorithm>
+#include <stdexcept>
 #include <ctype.h>   /* 上游 gguf.cpp 用全局 ::isprint，间接带入 */
 namespace std {
 template <class K, class V, class C = void*> class map {
@@ -23,12 +24,25 @@ public:
     auto find(const K &k) const -> const pair<K,V>* { for(auto &x:d_)if(x.first==k)return &x; return d_.end(); }
     template<class... A> auto emplace(const K &k, A&&... a) { V v(static_cast<A&&>(a)...);
         d_.push_back(pair<K,V>(k,v)); struct R { pair<K,V>* p; bool ok; } r{&d_.back(),true}; return r; }
-    /* 上游 llama-arch.cpp 用 .at() 查 4 张静态表；未命中时如实失败（返回
-       一个静态哑值），正常路径全部命中，与 libstdc++ 抛异常的差异不影响验证。 */
+    /* 上游 llama-arch.cpp 用 .at() 查 4 张静态表；llama-chat.cpp 的
+       llm_chat_detect_template 反过来依赖 .at() 未命中时抛
+       std::out_of_range 才能进入启发式模板检测。异常可用时按标准语义抛；
+       -fno-exceptions 单元（ggml/gguf 等）则如实返回静态哑值，正常路径
+       全部命中，两种编译配置互不影响。 */
     V &at(const K &k){ for(auto &x:d_)if(x.first==k)return x.second;
-        static V dummy{}; return dummy; }
+#if (defined(__cpp_exceptions) || defined(_CPPUNWIND)) && !defined(AI_MINI_STD_NO_THROW)
+        throw std::out_of_range("map::at");
+#else
+        static V dummy{}; return dummy;
+#endif
+    }
     const V &at(const K &k) const { for(auto &x:d_)if(x.first==k)return x.second;
-        static V dummy{}; return dummy; }
+#if (defined(__cpp_exceptions) || defined(_CPPUNWIND)) && !defined(AI_MINI_STD_NO_THROW)
+        throw std::out_of_range("map::at");
+#else
+        static V dummy{}; return dummy;
+#endif
+    }
     auto begin(){return d_.begin();} auto end(){return d_.end();}
     auto begin()const{return d_.begin();} auto end()const{return d_.end();}
 };

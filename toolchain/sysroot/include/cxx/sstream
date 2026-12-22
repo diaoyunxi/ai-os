@@ -4,6 +4,17 @@ namespace std {
 class stringstream { string s_; size_t pos_=0; public:
     stringstream()=default; explicit stringstream(const string&s):s_(s){}
     string str() const { return s_; }
+    /* P20：上游 llama-chat.cpp 用 stringstream 拼接 58 种 chat template，
+       必须是真正的字符串累加器（此前是空壳，<< 全部丢弃）。 */
+    stringstream &operator<<(const char *v){ if (v) s_ += v; return *this; }
+    stringstream &operator<<(const string &v){ s_ += v; return *this; }
+    stringstream &operator<<(char v){ s_ += v; return *this; }
+    stringstream &operator<<(int v){ s_ += to_string(v); return *this; }
+    stringstream &operator<<(unsigned v){ s_ += to_string(v); return *this; }
+    stringstream &operator<<(long v){ s_ += to_string(v); return *this; }
+    stringstream &operator<<(unsigned long v){ s_ += to_string(v); return *this; }
+    stringstream &operator<<(long long v){ s_ += to_string(v); return *this; }
+    stringstream &operator<<(unsigned long long v){ s_ += to_string(v); return *this; }
     template <class T> stringstream &operator<<(const T &v){ return *this; }
     template <class T> stringstream &operator>>(T &v){ return *this; }
 };

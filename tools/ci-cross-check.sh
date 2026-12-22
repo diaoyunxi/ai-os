@@ -92,6 +92,19 @@ for f in "$ROOT/third_party/llama.cpp/src/llama-arch.cpp" \
         -c "$f" -o "$TMP/$(basename "$f" | tr . _).o"
 done
 
+# P20：llama.cpp 的 llama-chat.cpp（未修改，41 KB / 58 个 chat template）。
+# 上游 detect_template 有 try/catch，必须用 -fexceptions 才能编译；
+# AI_MINI_STD_NO_THROW 让 mini-std::map::at 不抛（cxxabi 的 __cxa_throw
+# 是如实中止的降级桩），正常命中的模板名与 58 个渲染分支不受影响。
+echo "==> compile upstream llama.cpp llama-chat.cpp for AI OS"
+g++ "${CXXFLAGS[@]}" "${TARGET_FLAGS[@]}" "${INC[@]}" -fexceptions \
+    -D_GNU_SOURCE -DAI_GGML_BASE_PRESENT -DAI_MINI_STD_NO_THROW \
+    -c "$ROOT/third_party/llama.cpp/src/llama-chat.cpp" -o "$TMP/llama_chat.o"
+g++ "${CXXFLAGS[@]}" "${TARGET_FLAGS[@]}" "${INC[@]}" -fexceptions \
+    -D_GNU_SOURCE -DAI_GGML_BASE_PRESENT -DAI_MINI_STD_NO_THROW \
+    -DAI_CHAT_TARGET -include type_traits \
+    -c "$ROOT/user/llama_chat_test.cpp" -o "$TMP/llama_chat_test.o"
+
 echo "==> compile mini_std.elf (C++17 mini-std, no libstdc++)"
 g++ "${CXXFLAGS[@]}" "${TARGET_FLAGS[@]}" "${INC[@]}" \
     "$ROOT/user/mini_std.cpp" "$ROOT/toolchain/sysroot/src/cxxabi.cpp" \
@@ -107,6 +120,7 @@ build "$OUT/gguf_infer.elf" gcc -std=gnu11 -D_GNU_SOURCE -DGGML_CPU_GENERIC -DAI
     "$TMP/llama_hparams.o" "$TMP/llama_hparams_test.o" \
     "$TMP/llama-arch_cpp.o" "$TMP/llama_arch_compat_cpp.o" \
     "$TMP/llama_arch_test_cpp.o" \
+    "$TMP/llama_chat.o" "$TMP/llama_chat_test.o" \
     "$ROOT/user/gguf_upstream_test.c" "$ROOT/user/upstream_graph_test.c" \
     "$ROOT/third_party/ggml/src/ggml.c" \
     "$ROOT/third_party/ggml/src/ggml-alloc.c" \

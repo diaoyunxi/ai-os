@@ -17,6 +17,8 @@
 - `src/llama-arch.h`、`src/llama-arch.cpp`(1703 行) —— 架构名 / KV 键 /
   张量名 4 张静态表与 8 个架构分类函数
 - `src/llama-ext.h`、`src/llama-impl.h` —— 上述源码的依赖头
+- `src/llama-chat.h`、`src/llama-chat.cpp`(41 KB) —— 内置 chat template
+  的名字表、启发式检测与 700 行 `llm_chat_apply_template` 渲染
 
 ## 编译说明
 
@@ -29,6 +31,11 @@
 
 其余依赖头（`ggml.h`、`ggml-cpu.h`、`ggml-backend.h`、`ggml-opt.h`、
 `gguf.h`）来自同 commit 的 `third_party/ggml/include/`。
+
+P20 需 mini-std 的 `<sstream>` 真正字符串累加（此前 `operator<<` 是空壳）、
+`std::advance` / `std::transform`；`llama-chat.cpp` 含 try/catch，是第二个
+用 `-fexceptions` 编译的上游单元，目标 ABI 另加 `-DAI_MINI_STD_NO_THROW`
+让 `map::at` 不抛（cxxabi 的 `__cxa_throw` 是如实中止的降级桩）。
 
 P19 另需 mini-std 的 `<set>`、`map::at`、pair 的结构化绑定
 `tuple_size/tuple_element`、`operator==(const char*, const string&)`；

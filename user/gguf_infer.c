@@ -19,6 +19,7 @@ int ai_gguf_upstream_run(const char *path, char *report, size_t cap);
 int ai_upstream_graph_run(const char *path, char *report, size_t cap);
 int ai_llama_hparams_run(char *report, size_t cap);
 int ai_llama_arch_run(char *report, size_t cap);
+int ai_llama_chat_run(char *report, size_t cap);
 int main(void)
 {
     static char report[8192];
@@ -27,6 +28,13 @@ int main(void)
     int bt0 = ai_ggml_base_run(baserep, sizeof(baserep));
     printf("%s", baserep);
     if (bt0) printf("AI OS ggml-base: FAIL (%d)\n", bt0);
+    /* P20：上游 llama.cpp llama-chat.cpp 的 chat template 渲染 */
+    {
+        static char crep[8192];
+        int cp20 = ai_llama_chat_run(crep, sizeof(crep));
+        printf("%s", crep);
+        (void)cp20;
+    }
     /* P19：上游 llama.cpp llama-arch.cpp 的 4 张表 + 8 个分类器 */
     {
         static char arep[8192];

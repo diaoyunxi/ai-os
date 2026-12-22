@@ -596,6 +596,26 @@ from_string/kv_name`、`LLM_KV`、`LLM_TN`、`llm_tensor_info_for` 与全部
 定位靠 `tools/ci_fault_symbol.py` 把串口 rip 映射到 CI 自己的 ELF 符号，
 配套给 P19 探针加分步进度标记。
 
+**P20：llama.cpp 内置 chat template 层**。再 vendored 同 commit **未修改**
+的 `src/llama-chat.cpp`(41 KB) 与 `llama-chat.h`：`LLM_CHAT_TEMPLATES` 名字表、
+`llm_chat_template_from_str`、`llm_chat_detect_template` 的启发式检测、
+`llama_chat_builtin_templates`，以及 700 行 `llm_chat_apply_template` 里
+55 个模板分支的 `stringstream` 多轮对话渲染。这层把对话拼成模型输入串，
+与 P12 的 BPE tokenizer 正好衔接。
+
+验证用**双标准库交叉**：宿主用完整 libstdc++ 编译**同一份未修改上游源码**
+产出 golden（`tools/make_llama_chat_ref.py` 转成 C 头，CI 校验无漂移），
+AI OS 侧用 mini-std 编译同一份源码，逐项比对 112 个条目（55 模板名、
+55 个 from_str 映射、55×2 个 add_ass 开关的渲染结果），**226 检查 0 失败**，
+实机升为 2 条 CI 硬断言。
+
+配套把 mini-std 的 `<sstream>` 从空壳改成真正的字符串累加器（上游 700 行
+模板渲染全靠它），补 `std::advance`/`std::transform`；`map::at` 在异常可用
+时按标准抛 `std::out_of_range`。`llama-chat.cpp` 是第二个 `-fexceptions`
+编译的上游单元，目标 ABI 加 `-DAI_MINI_STD_NO_THROW` 避开 cxxabi 降级桩
+（`__cxa_throw` 如实中止）；**启发式模板检测里"名字未命中"那条分支依赖
+真实 unwinder，本阶段不验证**，其余精确名与全部渲染分支不受影响。
+
 **仍未完成**：`llama.cpp` 上层（模型加载与 `llama-cli` 全链路）、可选 CPU repack 后端与 SIMD 变体；主流架构（Llama/Qwen 等）的
 完整算子族与更多量化类型（当前 Q4_0 与 Q6_K/Q8_K 点积路径）、共享页缓存
 与写回（mmap 现为私有只读按需分页）、完整正则预分词器（当前为 GPT-2
