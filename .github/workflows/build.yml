@@ -244,6 +244,7 @@ jobs:
             echo "::notice::exceptions: $(grep -E 'check_exception|#GP|#PF|#UD|Triple' build/qemu_int.log | tail -12 | tr '\n' '|')"
             echo "::notice::faultsym: $(python3 tools/ci_fault_symbol.py build/serial.log 2>/dev/null | tr '\n' '|')"
             echo "::notice::probe lines: $(grep -aiE 'gguf|ggml|scalar|upstream|infer|token|pid=3|exit\(|open|read' build/debugcon.log build/serial.log | tail -100 | tr '\n' '|')"
+            echo "::notice::p21 lines: $(grep -aE 'chat bpe|chat->BPE|llama.cpp chat ->' build/serial.log build/debugcon.log | tail -40 | tr '\n' '|')"
             echo "::notice::quant lines: $(grep -aE 'quant:|quant logits|AI OS quant token|GGUF_INF|autorun:' build/serial.log | head -60 | tr '\n' '|')"
             if (( QRC != 124 )); then
               echo "::warning::QEMU exited with rc=$QRC before timeout (no-reboot or firmware exit)"
