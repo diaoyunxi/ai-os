@@ -331,8 +331,8 @@ jobs:
           ND=$(grep -cF "usercall: demand page" build/smoke.log || true)
           (( ND >= 3 )) || { echo "::error::expected >=3 demand page faults, got $ND"; exit 1; }
           echo "::notice::demand page faults seen: $ND"
-          check "llama.cpp chat -> BPE e2e: PASS (309 checks, 0 failures)"
-          grep -qF "llama.cpp chat -> BPE e2e: PASS (309 checks, 0 failures)" build/smoke.log || \
+          check "llama.cpp chat -> BPE e2e: PASS (311 checks, 0 failures)"
+          grep -qF "llama.cpp chat -> BPE e2e: PASS (311 checks, 0 failures)" build/smoke.log || \
             { echo "::error::upstream chat template -> BPE tokenizer e2e did not pass on target"; exit 1; }
           check "AI OS chat->BPE: upstream llama-chat.cpp + tokenizer PASS (2 cases)"
           grep -qF "P22 futex: raw wait/wake PASS" build/smoke.log || \

@@ -317,7 +317,13 @@ int proc_futex_wait(uint64_t uaddr, uint32_t val,
 {
     struct proc *p = g_cur;
     if (!p || !p->vm || !ret_frame) return -1;
-    if (proc_check_user_range((const void *)(uintptr_t)uaddr, 4)) return -1;
+    int chk = proc_check_user_range((const void *)(uintptr_t)uaddr, 4);
+    if (chk) {
+        console_puts("proc: futex wait rejected uaddr=");
+        console_put_hex(uaddr); console_puts(" chk=");
+        console_put_u64((uint64_t)(int64_t)chk); console_puts("\n");
+        return -1;
+    }
     if (futex_word(uaddr) != val) return 1;
     int slot = -1;
     for (int i = 0; i < PROC_MAX * 2; ++i)
@@ -560,7 +566,11 @@ int proc_on_exception(uint64_t vector, uint64_t frame_rsp)
         uint64_t fa = proc_hw_cr2();
         console_puts(" fault_addr="); console_put_hex(fa);
     }
-    console_puts(" (fault stayed inside its address space)\n");
+    console_puts(" (fault stayed inside its address space)");
+    if (vector == 13) {
+        console_puts(" errcode="); console_put_hex(f->errcode);
+    }
+    console_puts("\n");
     /* fd / VMA 回收由 proc_exit_current 按线程组统一判断，避免某个线程
        异常退出就把整个进程共享的映射与 fd 表清掉。 */
     proc_exit_current(128 + (int)vector);
@@ -593,6 +603,15 @@ int proc_check_user_range(const void *p, uint64_t len)
     /* P22：线程私有用户栈由 proc_thread_create 逐页映射，按进程归属放行 */
     if (g_cur->tstack_lo && va >= g_cur->tstack_lo && va < g_cur->ustack_top &&
         len <= g_cur->ustack_top - va)
+        return 0;
+    /* P23：ELF 映像静态区（text/rodata/data/bss）由 load_segments 逐页映射
+       进本进程页表，brk_start 正是映像最高末页。与内核地址无交集，按进程
+       归属放行，避免页表回收复用/TLB 缓存让 vm_check_user 把 .bss 里的
+       静态缓冲（futex 字、read 缓冲区）误判成非法地址。mmap 区、主栈、
+       线程栈都在 brk_start 之上，不受影响。 */
+    if (g_cur->brk_start > VM_USER_MIN &&
+        va >= VM_USER_MIN && va < g_cur->brk_start &&
+        len <= g_cur->brk_start - va)
         return 0;
     return vm_check_user(g_cur->vm, va, len);
 }

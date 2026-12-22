@@ -141,6 +141,13 @@ int main(void)
     CHECK(thr->saved.rip == 0x400000 && thr->saved.rdi == 0x1111,
           "initial thread frame carries entry and argument");
 
+    /* ---- P23：ELF 映像静态区按进程归属放行 ---- */
+    CHECK(leader->brk_start > VM_USER_MIN &&
+          proc_check_user_range((const void *)(uintptr_t)VM_USER_MIN, 64) == 0,
+          "ELF image (.text/.bss) passes user-pointer validation by ownership");
+    CHECK(proc_check_user_range((const void *)(uintptr_t)(leader->brk_start - 1), 8) == -1,
+          "range crossing past the image end is still rejected");
+
     /* ---- futex 值已变：不睡 ---- */
     struct trap_frame rf;
     memset(&rf, 0, sizeof(rf));
