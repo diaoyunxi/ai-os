@@ -49,7 +49,7 @@ jobs:
           echo "::notice::entries: ELF=$(readelf -h build/bootx64.so | grep 'Entry point') PE=$(objdump -f build/BOOTX64.EFI | grep -i 'start address')"
           echo "::notice::PE sections: $(objdump -h build/BOOTX64.EFI | grep -E '^ *[0-9]+ ' | tr '\n' '|')"
           for t in test-net test-wifi test-wifi-flow test-fs test-shell \
-                   test-persist test-proc test-pmm test-vm-fallback test-lfn test-gs test-libm test-ggml-scalar test-ggml-upstream test-ggml-vecdot test-quant-infer test-step-infer test-transformer test-llama test-llama-generic test-bpe test-quant-llama test-ggml-base test-demand-probe test-freestanding-math test-heap test-usercall test-gguf test-efi test-gguf-loader test-vsnprintf test-ggml-cpu test-gguf-upstream test-fat-pread test-upstream-graph test-llama-hparams test-llama-arch test-mini-map test-llama-chat test-chat-bpe-e2e test-thread; do
+                   test-persist test-proc test-pmm test-vm-fallback test-lfn test-gs test-libm test-ggml-scalar test-ggml-upstream test-ggml-vecdot test-quant-infer test-step-infer test-transformer test-llama test-llama-generic test-bpe test-quant-llama test-ggml-base test-demand-probe test-freestanding-math test-heap test-usercall test-gguf test-efi test-gguf-loader test-vsnprintf test-ggml-cpu test-gguf-upstream test-fat-pread test-upstream-graph test-llama-hparams test-llama-arch test-mini-map test-llama-chat test-chat-bpe-e2e test-thread test-pagecache; do
             echo "::group::$t"
             if make "$t" > /tmp/mk.log 2>&1; then
               echo "::endgroup::"
@@ -74,6 +74,7 @@ jobs:
             tail -20 /tmp/isa.log | while IFS= read -r l; do echo "::error::isa: $l"; done
             exit 1
           fi
+          python3 tools/make_p23_bin.py
           if ! python3 tools/mkimage.py build/model.img --size 64 \
             --file /TINY.GGUF build/tiny.gguf \
             --file /GGUF_INF.ELF build/user/gguf_infer.elf \
@@ -85,7 +86,8 @@ jobs:
             --file /TINY_LLB.GGUF build/tiny_llama_b.gguf \
             --file /BPE_TOK.GGUF build/bpe_tok.gguf \
             --file /Q4_LLAMA.GGUF build/tiny_llama_q4.gguf \
-            --file /UP_GRAPH.GGUF build/upstream_graph.gguf > /tmp/mkimage.log 2>&1; then
+            --file /UP_GRAPH.GGUF build/upstream_graph.gguf \
+            --file /P23.BIN build/p23.bin > /tmp/mkimage.log 2>&1; then
             echo "::error::mkimage.py failed"
             tail -20 /tmp/mkimage.log | while IFS= read -r l; do echo "::error::mkimage: $l"; done
             exit 1
@@ -135,6 +137,7 @@ jobs:
             build/bpe_tok.gguf
             build/tiny_llama_q4.gguf
             build/upstream_graph.gguf
+            build/p23.bin
             assets/fb_preview.png
             kernel/font_data.c
 
@@ -246,6 +249,7 @@ jobs:
             echo "::notice::probe lines: $(grep -aiE 'gguf|ggml|scalar|upstream|infer|token|pid=3|exit\(|open|read' build/debugcon.log build/serial.log | tail -100 | tr '\n' '|')"
             echo "::notice::p21 lines: $(grep -aE 'chat bpe|chat->BPE|llama.cpp chat ->' build/serial.log build/debugcon.log | tail -40 | tr '\n' '|')"
            echo "::notice::p22 lines: $(grep -aE 'P22 |threads\+futex|proc: thread|texit\(' build/serial.log build/debugcon.log | tail -60 | tr '\n' '|')"
+           echo "::notice::p23 lines: $(grep -aE 'P23 |page cache|writeback|shared write fault' build/serial.log build/debugcon.log | tail -60 | tr '\n' '|')"
             echo "::notice::quant lines: $(grep -aE 'quant:|quant logits|AI OS quant token|GGUF_INF|autorun:' build/serial.log | head -60 | tr '\n' '|')"
             if (( QRC != 124 )); then
               echo "::warning::QEMU exited with rc=$QRC before timeout (no-reboot or firmware exit)"
@@ -338,6 +342,12 @@ jobs:
           check "AI OS threads+futex: PASS (3 threads, 3000 increments, cond wait + join)"
           check "proc: thread tid="
           check "texit("
+          grep -qF "AI OS page cache: PASS" build/smoke.log || \
+            { echo "::error::P23 shared page cache + writeback probe did not pass on target"; exit 1; }
+          check "AI OS page cache: PASS (shared mmap + write #PF + msync writeback + cache hit)"
+          check "usercall: page cache hit"
+          check "usercall: shared write fault"
+          check "usercall: writeback"
           check "chat bpe case1: encode 161 tokens, decode 182 chars"
           check "llama.cpp upstream chat: PASS (226 checks, 0 failures)"
           grep -qF "llama.cpp upstream chat: PASS (226 checks, 0 failures)" build/smoke.log || \

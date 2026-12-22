@@ -17,5 +17,12 @@ uint64_t usercall_thread(uint64_t fn, uint64_t arg);
 int      usercall_page_fault(uint64_t addr);   /* #PF 按需补页：1=已修复 */
 uint64_t usercall_demand_faults(void);
 uint64_t usercall_page_pa(uint64_t addr);
+/* P23：共享页缓存写回与统计 */
+int      usercall_msync(uint64_t addr, uint64_t len);
+int      usercall_flush(void);
+uint64_t usercall_pcache_hits(void);
+uint64_t usercall_pcache_misses(void);
+uint64_t usercall_pcache_writes(void);
+uint64_t usercall_pcache_entries(void);
 
 #endif

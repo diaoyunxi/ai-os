@@ -101,6 +101,10 @@ uint64_t ai_syscall_handler(uint64_t num, uint64_t a1, uint64_t a2,
         if (a2 == AI_FUTEX_WAKE)
             return (uint64_t)(int64_t)proc_futex_wake(a1, (int)a4);
         return (uint64_t)-1;
+    case AI_SYS_MSYNC:
+        return (uint64_t)(int64_t)usercall_msync(a1, a2);
+    case AI_SYS_FLUSH:
+        return (uint64_t)(int64_t)usercall_flush();
     case AI_SYS_TEXIT:
         proc_thread_exit_current((int)a1);
         proc_hw_idle_wait_from_syscall();

@@ -660,10 +660,24 @@ CI 硬断言（**309 检查**）。宿主回归只跑渲染段，编码/解码�
 
 **口径**：这是单核上的抢占式真线程与真 futex（内核等待队列 + 阻塞/唤醒），不是多核 SMP；上游 `ggml-cpu` 的 threadpool 因此具备了真正并发执行的基础，但当前计算图仍以 `n_threads=1` 跑。
 
+**P23：共享页缓存与写回**。P10 的 mmap 是「私有只读按需分页」——每个进程缺页都自己 `pmm_alloc` + 重读文件，物理页不共享也没有写回。本阶段补上 MAP_SHARED 全链路：
+
+| 层 | 实现 |
+|---|---|
+| syscall | `AI_PROT_SHARED`（=8，随 prot 传入 `AI_SYS_MMAP`）、`AI_SYS_MSYNC(addr,len)` 与 `AI_SYS_FLUSH()`；libc 的 `mmap` 把 `MAP_SHARED` 映射成该位，新增标准 `msync()` |
+| 页缓存 | `kernel/usercall.c` 内 96 项全局缓存，键是 `(path, 文件内页偏移)`，值是一张物理页；缺页先查缓存，命中就把**同一张物理页**挂进另一个进程页表，未命中才分配 + `fs_pread` + 登记（附命中/未命中/写回计数） |
+| 脏页 | 共享写映射首次以只读页挂入，第一次写触发 #PF：内核把缓存页标脏、给该进程补 `VM_W` 并原帧重跑指令；无需用户显式声明写 |
+| 写回 | `msync` 按 VMA 遍历脏页，`flush` 扫全缓存，两者都经新增的 `fs_pwrite`（读回整文件→改区间→覆盖写，不扩容）落盘并清脏；缓存页在 `munmap`/进程退出时只解映射不释放 |
+| 兼容 | 不带 `AI_PROT_SHARED` 的 MAP_PRIVATE 仍是原来的私有按需分页；缓存容量满时如实降级为私有页，**不伪造命中**。本阶段不做 LRU 淘汰/回收（缓存页常驻），如实说明边界 |
+
+`make test-pagecache` 编译真实 `usercall.c` + 全部 FS 驱动 + 回环镜像，跑 **35 项**：缓存登记/命中、跨 pid 共享同一物理页、首次写 #PF 标脏、`msync`/`flush` 写回后镜像字节确实改变、`munmap` 后缓存页存活、私有路径不受影响。实机探针 `user/pagecache_probe.c` 由 `ci-cross-check.sh` 编进 `gguf_infer.elf`：对模型卷的 `P23.BIN`（4 KiB）做 `mmap(MAP_SHARED)` → 写 `p[64]=0xa5` → `msync` → 独立 fd 读回校验 → 第二次映射命中同一缓存页，开机打印
+`AI OS page cache: PASS (shared mmap + write #PF + msync writeback + cache hit)`，CI 升为硬断言（含 `usercall: page cache hit` / `shared write fault` / `writeback` 三行内核标记）。
+
 **仍未完成**：`llama.cpp` 上层（模型加载与 `llama-cli` 全链路）、可选 CPU repack 后端与 SIMD 变体；主流架构（Llama/Qwen 等）的
-完整算子族与更多量化类型（当前 Q4_0 与 Q6_K/Q8_K 点积路径）、共享页缓存
-与写回（mmap 现为私有只读按需分页）、完整正则预分词器（当前为 GPT-2
-类别简化版）、meta 后端、多核 SMP（P22 已实现单核真线程/futex）、完整 libstdc++ 与异常。
+完整算子族与更多量化类型（当前 Q4_0 与 Q6_K/Q8_K 点积路径）、页缓存的
+LRU 淘汰/回收与 writable 文件扩容（P23 已实现共享页缓存与写回）、
+完整正则预分词器（当前为 GPT-2 类别简化版）、meta 后端、
+多核 SMP（P22 已实现单核真线程/futex）、完整 libstdc++ 与异常。
 
 ## AI Shell（仿 zsh 的 aish）
 

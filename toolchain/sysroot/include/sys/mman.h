@@ -14,6 +14,7 @@ extern "C" {
 #define MAP_FAILED    ((void *)-1)
 void *mmap(void *addr, size_t len, int prot, int flags, int fd, off_t off);
 int   munmap(void *addr, size_t len);
+int   msync(void *addr, size_t len, int flags);
 #ifdef __cplusplus
 }
 #endif

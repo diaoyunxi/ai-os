@@ -486,6 +486,34 @@ int fs_pread(const char *path, uint64_t off, void *buf, uint32_t len, uint32_t *
     return rc;
 }
 
+/* P23：按偏移覆盖写。各 FS 的 write 都是「覆盖整文件」语义，这里读回整份
+   到临时页缓冲、只改 [off, off+len) 区间再覆盖写；不扩容（写回不该改变
+   文件大小），超出原大小的部分如实截断并回报实际写入数。 */
+int fs_pwrite(const char *path, uint64_t off, const void *buf,
+              uint32_t len, uint32_t *put)
+{
+    if (put) *put = 0;
+    if (!path || !buf || !len) return -1;
+    uint32_t size = 0; int isdir = 0;
+    if (fs_stat(path, &size, &isdir) || isdir || off >= size) return -1;
+    uint32_t n = (uint32_t)((uint64_t)size - off < len ? (uint64_t)size - off : len);
+    if (!n) return 0;
+    uint32_t pages = (size + 0xfffu) / 0x1000u;
+    extern void *pmm_alloc(uint64_t pages);
+    extern void pmm_free(void *p, uint64_t pages);
+    uint8_t *tmp = (uint8_t *)pmm_alloc(pages);
+    if (!tmp) return -1;
+    uint32_t got = 0;
+    int rc = fs_pread(path, 0, tmp, size, &got);
+    if (!rc && got == size) {
+        fs_memcpy(tmp + off, buf, n);
+        rc = fs_write_file(path, tmp, size, 0);
+        if (!rc && put) *put = n;
+    } else rc = -1;
+    pmm_free(tmp, pages);
+    return rc;
+}
+
 static int fs_selftest_cb(const char *name, uint32_t size, int is_dir, void *ctx)
 { (void)name; (void)size; (void)is_dir; ++*(int *)ctx; return 0; }
 

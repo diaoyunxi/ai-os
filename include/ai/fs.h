@@ -71,6 +71,9 @@ int  fs_stat(const char *path, uint32_t *size, int *is_dir);
 /* 按文件内偏移读（用户态 READ/MMAP 的底层，避免 O(n^2) 重读前缀） */
 int  fs_pread(const char *path, uint64_t off, void *buf,
               uint32_t len, uint32_t *got);
+/* 按文件内偏移覆盖写（页缓存脏页写回的底层；不扩容，越界部分截断） */
+int  fs_pwrite(const char *path, uint64_t off, const void *buf,
+               uint32_t len, uint32_t *put);
 int  fs_selftest(void);       /* 回环镜像自检（host 测试共用同一套驱动代码） */
 
 #endif

@@ -23,6 +23,8 @@
 #define UMAP_BASE     0x20000000ULL    /* 用户栈 0x10000000 之上的独立映射区 */
 #define UMAP_LIMIT    0x38000000ULL    /* 保留到 0x40000000 用户空间上限 */
 #define MMAP_MAX_LEN  (256ULL << 20)
+/* P23：全局共享页缓存（按 path+文件页偏移索引的物理页） */
+#define PCACHE_MAX    96               /* 384 KiB，覆盖现有全部模型卷热页 */
 
 struct ufd {
     int      used, pid;
@@ -35,13 +37,25 @@ struct umap {
     uint64_t addr, len;          /* 页对齐后的 VMA 区间 */
     uint64_t file_off, file_size;/* 映射起点在文件内的偏移 / 文件总大小 */
     uint32_t flags;              /* vm_map 用的 VM_U/W/X 权限 */
+    int      shared;             /* AI_PROT_SHARED：走全局页缓存 + 写回 */
     char     path[AI_FS_PATH];   /* fd 可被 close，VMA 自带路径副本 */
 };
 
-static struct ufd  g_fds[UFD_MAX];
-static struct umap g_maps[UMAP_MAX];
-static uint64_t    g_map_next = UMAP_BASE;
-static uint64_t    g_faults;     /* 成功处理的缺页次数（诊断/回归用） */
+struct pcent {
+    int      used, dirty;
+    uint64_t off;                /* 文件内页对齐偏移 */
+    uint64_t pa;                 /* 缓存的物理页（恒等映射下也是内核指针） */
+    uint32_t lru;
+    char     path[AI_FS_PATH];
+};
+
+static struct ufd   g_fds[UFD_MAX];
+static struct umap  g_maps[UMAP_MAX];
+static struct pcent g_pcache[PCACHE_MAX];
+static uint64_t     g_map_next = UMAP_BASE;
+static uint64_t     g_faults;    /* 成功处理的缺页次数（诊断/回归用） */
+static uint32_t     g_pc_clock;
+static uint64_t     g_pc_hits, g_pc_miss, g_pc_wb;
 
 static uint32_t slen(const char *s)
 { uint32_t n = 0; while (s[n]) ++n; return n; }
@@ -52,6 +66,76 @@ static void scopy(char *d, const char *s, uint32_t cap)
    主线程 pid，主线程自己的 tgid 为 0。 */
 static int cur_owner(void)
 { struct proc *p = proc_current(); return proc_thread_group_of(p); }
+
+/* ---------------- P23：共享页缓存 ----------------
+ * 键是「文件路径 + 文件内页偏移」，值是一张物理页。AI_PROT_SHARED 的
+ * VMA 缺页时先查缓存：命中就把同一张物理页挂进另一个进程的页表，真正
+ * 共享而不重复读盘；未命中才分配 + 按偏移读 + 登记。缓存页常驻（本阶段
+ * 不做淘汰/回收，容量满时如实退化为不缓存的私有页），进程退出只解映射
+ * 不释放共享物理页。写回由 AI_SYS_MSYNC / AI_SYS_FLUSH 触发 fs_pwrite。
+ */
+static int path_eq(const char *a, const char *b)
+{
+    uint32_t i = 0;
+    for (; a[i] && b[i]; ++i) if (a[i] != b[i]) return 0;
+    return a[i] == b[i];
+}
+
+static uint64_t pcache_find(const char *path, uint64_t off)
+{
+    for (int i = 0; i < PCACHE_MAX; ++i) {
+        struct pcent *e = &g_pcache[i];
+        if (!e->used || e->off != off || !path_eq(e->path, path)) continue;
+        e->lru = ++g_pc_clock;
+        ++g_pc_hits;
+        return e->pa;
+    }
+    return 0;
+}
+
+static int pcache_add(const char *path, uint64_t off, uint64_t pa)
+{
+    for (int i = 0; i < PCACHE_MAX; ++i) {
+        struct pcent *e = &g_pcache[i];
+        if (e->used) continue;
+        e->used = 1; e->dirty = 0; e->off = off; e->pa = pa;
+        e->lru = ++g_pc_clock;
+        scopy(e->path, path, AI_FS_PATH);
+        return 0;
+    }
+    return -1;                    /* 缓存满：如实降级，不伪造命中 */
+}
+
+static struct pcent *pcache_by_pa(uint64_t pa)
+{
+    for (int i = 0; i < PCACHE_MAX; ++i)
+        if (g_pcache[i].used && g_pcache[i].pa == pa) return &g_pcache[i];
+    return (struct pcent *)0;
+}
+
+/* 共享写映射首次写触发 #PF：把缓存页标脏并给该进程加写权限，指令重跑 */
+static int pcache_mark_dirty(uint64_t pa)
+{
+    struct pcent *e = pcache_by_pa(pa);
+    if (!e) return -1;
+    if (!e->dirty) { e->dirty = 1; e->lru = ++g_pc_clock; }
+    return 0;
+}
+
+static int pcache_writeback(struct pcent *e)
+{
+    if (!e->dirty) return 0;
+    uint32_t put = 0;
+    if (fs_pwrite(e->path, e->off, (const void *)(uintptr_t)e->pa,
+                  (uint32_t)VM_PAGE, &put) || !put) return -1;
+    e->dirty = 0;
+    ++g_pc_wb;
+    console_puts("usercall: writeback "); console_puts(e->path);
+    console_puts(" off="); console_put_hex(e->off);
+    console_puts(" bytes="); console_put_u64(put);
+    console_puts("\n");
+    return 1;
+}
 
 static struct ufd *fd_get(int fd, int pid)
 {
@@ -68,7 +152,8 @@ static void unmap_resident(struct proc *p, struct umap *m)
     for (uint64_t va = m->addr; va < m->addr + m->len; va += VM_PAGE) {
         uint32_t fl = 0;
         if (vm_lookup(p->vm, va, (uint64_t *)0, &fl) == 0 && (fl & VM_U))
-            vm_unmap(p->vm, va, 1);
+            /* 共享缓存页属于全局缓存，只从本进程页表摘掉，不释放物理页 */
+            vm_unmap(p->vm, va, m->shared ? 0 : 1);
     }
 }
 
@@ -185,16 +270,22 @@ uint64_t usercall_mmap(int fd, uint64_t off, uint64_t len, int prot)
     m->file_off = off; m->file_size = f->size;
     m->flags = VM_U | (prot & AI_PROT_WRITE ? VM_W : 0)
                     | (prot & AI_PROT_EXEC ? VM_X : 0);
+    m->shared = (prot & AI_PROT_SHARED) ? 1 : 0;
     scopy(m->path, f->path, AI_FS_PATH);
     console_puts("usercall: mmap VMA "); console_put_hex(va);
     console_puts(" len="); console_put_u64(pages * VM_PAGE);
-    console_puts(" (demand paging)\n");
+    console_puts(m->shared ? " (shared page cache + writeback)\n"
+                           : " (demand paging)\n");
     return va;
 }
 
 /* #PF 时由 proc.c 调用。返回 1 = 已补页，可原帧返回重跑指令；0 = 真错误。
-   只处理「当前进程的 VMA 内、尚未驻留用户页」的缺页；越界/别的进程/
-   已驻留页上的权限错误一律交回异常路径杀进程，保持隔离语义。
+   只处理「当前进程的 VMA 内」的缺页；越界/别的进程/真正的权限错误一律
+   交回异常路径杀进程，保持隔离语义。
+
+   P23：AI_PROT_SHARED 的 VMA 缺页先查全局页缓存，命中就把同一张物理页
+   挂到另一个进程的页表；首次写以只读页挂入，写 #PF 时标脏缓存页并给
+   本进程补写权限，指令重跑。写回由 msync/flush 走 fs_pwrite。
 
    fault-around：一次 #PF 顺带回填后续 16 页（局部性预取）。文件映射的
    权重本来就是顺序读的，逐页 #PF 会让「异常进出 + 全量刷 TLB + FAT 链
@@ -220,8 +311,20 @@ int usercall_page_fault(uint64_t addr)
         if (!m->used || m->pid != cur_owner()) continue;
         if (va < m->addr || va >= m->addr + m->len) continue;
         uint32_t fl = 0;
-        if (vm_lookup(p->vm, va, (uint64_t *)0, &fl) == 0 && (fl & VM_U))
-            goto done;                   /* 已驻留却仍 #PF：真的权限/写错误 */
+        uint64_t rpa = 0;
+        if (vm_lookup(p->vm, va, &rpa, &fl) == 0 && (fl & VM_U)) {
+            /* 共享写映射的「只读驻留页 + 写 #PF」：标脏并补写权限。
+               其余已驻留页上的 #PF 是真错误，交回异常路径。 */
+            if (!m->shared || (fl & VM_W) || !pcache_by_pa(rpa)) goto done;
+            if (vm_unmap(p->vm, va, 0) ||
+                vm_map(p->vm, va, rpa, VM_U | VM_W)) goto done;
+            if (pcache_mark_dirty(rpa)) goto done;
+            console_puts("usercall: shared write fault "); console_put_hex(va);
+            console_puts(" pa="); console_put_hex(rpa);
+            console_puts(" (page marked dirty)\n");
+            rc = 1;
+            goto done;
+        }
         uint64_t k0 = (va - m->addr) / VM_PAGE;
         uint64_t left = (m->len - (va - m->addr)) / VM_PAGE;
         uint64_t np = left < FAULT_AROUND ? left : FAULT_AROUND;
@@ -236,16 +339,36 @@ int usercall_page_fault(uint64_t addr)
             uint64_t at = m->file_off + (k0 + j) * VM_PAGE;
             uint64_t avail = at < m->file_size ? m->file_size - at : 0;
             uint32_t want = (uint32_t)(avail < VM_PAGE ? avail : VM_PAGE);
-            void *pa = pmm_alloc(1);    /* pmm_alloc 已清零，尾部自然补 0 */
-            if (!pa) break;
-            if (want) {
-                uint32_t got = 0;
-                if (fs_pread(m->path, at, pa, want, &got) || got != want) {
-                    pmm_free(pa, 1); break;
+            uint64_t pa = m->shared ? pcache_find(m->path, at) : 0;
+            int fresh = 0;
+            if (pa) {
+                console_puts("usercall: page cache hit ");
+                console_puts(m->path);
+                console_puts(" off="); console_put_hex(at);
+                console_puts("\n");
+            } else {
+                if (m->shared) ++g_pc_miss;
+                pa = (uint64_t)(uintptr_t)pmm_alloc(1);  /* 已清零，尾部补 0 */
+                if (!pa) break;
+                fresh = 1;
+                if (want) {
+                    uint32_t got = 0;
+                    if (fs_pread(m->path, at, (void *)(uintptr_t)pa,
+                                 want, &got) || got != want) {
+                        pmm_free((void *)(uintptr_t)pa, 1); break;
+                    }
+                }
+                if (m->shared && pcache_add(m->path, at, pa)) {
+                    /* 缓存满：如实降级为私有页，不伪装成共享命中 */
+                    pmm_free((void *)(uintptr_t)pa, 1);
+                    break;
                 }
             }
-            if (vm_map(p->vm, v, (uint64_t)(uintptr_t)pa, m->flags)) {
-                pmm_free(pa, 1); break;
+            /* 共享写映射先挂只读页，首次写经 #PF 标脏；共享读映射直接只读 */
+            uint32_t map_flags = m->shared ? (m->flags & ~VM_W) : m->flags;
+            if (vm_map(p->vm, v, pa, map_flags)) {
+                if (fresh && !m->shared) pmm_free((void *)(uintptr_t)pa, 1);
+                break;
             }
             ++done;
         }
@@ -290,6 +413,51 @@ int usercall_munmap(uint64_t addr, uint64_t len)
         return 0;
     }
     return -1;
+}
+
+/* ---------------- P23：脏页写回 ---------------- */
+/* msync(addr, len)：把该 VMA 内已标脏的共享缓存页写回文件，返回写回页数 */
+int usercall_msync(uint64_t addr, uint64_t len)
+{
+    struct proc *p = proc_current();
+    if (!p || !p->vm) return -1;
+    int owner = cur_owner();
+    int n = 0;
+    for (int i = 0; i < UMAP_MAX; ++i) {
+        struct umap *m = &g_maps[i];
+        if (!m->used || m->pid != owner || !m->shared) continue;
+        if (addr < m->addr || addr >= m->addr + m->len) continue;
+        uint64_t end = addr + len;
+        if (len == 0 || end > m->addr + m->len) end = m->addr + m->len;
+        for (uint64_t va = addr & ~(uint64_t)(VM_PAGE - 1);
+             va < end; va += VM_PAGE) {
+            uint64_t pa = 0; uint32_t fl = 0;
+            if (vm_lookup(p->vm, va, &pa, &fl) || !(fl & VM_U)) continue;
+            struct pcent *e = pcache_by_pa(pa);
+            if (e && e->dirty && pcache_writeback(e) == 1) ++n;
+        }
+        break;
+    }
+    return n;
+}
+
+int usercall_flush(void)
+{
+    int n = 0;
+    for (int i = 0; i < PCACHE_MAX; ++i)
+        if (g_pcache[i].used && g_pcache[i].dirty &&
+            pcache_writeback(&g_pcache[i]) == 1) ++n;
+    return n;
+}
+
+uint64_t usercall_pcache_hits(void)   { return g_pc_hits; }
+uint64_t usercall_pcache_misses(void) { return g_pc_miss; }
+uint64_t usercall_pcache_writes(void) { return g_pc_wb; }
+uint64_t usercall_pcache_entries(void)
+{
+    uint64_t n = 0;
+    for (int i = 0; i < PCACHE_MAX; ++i) if (g_pcache[i].used) ++n;
+    return n;
 }
 
 /* P22：真线程。fn 是用户态 trampoline 地址，arg 是它的参数；内核在同一

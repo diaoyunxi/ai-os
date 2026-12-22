@@ -39,7 +39,7 @@ USER_CFLAGS   := -O2 -ffreestanding -fno-builtin -fno-pic -fno-pie \
 USER_CXXFLAGS := -std=c++17 -fno-exceptions -fno-rtti -nostdinc++ \
                  -I$(CROSS_SYSROOT)/usr/include/cxx
 
-.PHONY: all clean test-libm test-ggml-scalar test-ggml-upstream inspect cmake-kernel font cross-user test-net test-wifi test-wifi-flow test-fs test-shell test-persist test-proc test-thread test-usercall test-gguf test-ggml-vecdot test-heap test-quant-infer
+.PHONY: all clean test-libm test-ggml-scalar test-ggml-upstream inspect cmake-kernel font cross-user test-net test-wifi test-wifi-flow test-fs test-shell test-persist test-proc test-thread test-pagecache test-usercall test-gguf test-ggml-vecdot test-heap test-quant-infer
 
 all: $(BUILD)/ai-os.img
 
@@ -635,6 +635,16 @@ test-thread:
 		-DAI_PROC_HOST_TEST -I include -I kernel tools/test_thread.c \
 		kernel/vm.c kernel/proc.c -o $(BUILD)/test_thread
 	$(BUILD)/test_thread
+
+# P23：共享页缓存 + 写回 host 回归（真实 usercall.c + FS 驱动 + 回环镜像）
+test-pagecache:
+	python3 tools/make_test_fs.py
+	$(CC) -O1 -g -std=gnu11 -Wall -Wextra -Wno-unused-parameter \
+		-DAI_USRCALL_HOST_TEST -I include -I kernel -I kernel/fs \
+		tools/test_pagecache.c kernel/usercall.c kernel/fs/blkdev.c \
+		kernel/fs/vfs.c kernel/fs/fat.c kernel/fs/ext.c \
+		kernel/fs/ntfs.c -o $(BUILD)/test_pagecache
+	$(BUILD)/test_pagecache $(BUILD)/fsimg
 
 # 真实 GGUF 解析 + Q8_0/RMSNorm/GEMV 算子链 + malloc 回收（host 交叉验证）
 test-gguf:

@@ -26,6 +26,8 @@
 #define AI_SYS_XCR0   14u   /* () -> XCR0 位掩码（0 表示 AVX 不可用） */
 #define AI_SYS_FUTEX  15u   /* (uint32_t *uaddr, int op, uint32_t val, int nr_wake) */
 #define AI_SYS_TEXIT  16u   /* (status) 只结束当前线程，不返回 */
+#define AI_SYS_MSYNC  17u   /* (addr, len, 0) -> 写回的脏页数 */
+#define AI_SYS_FLUSH  18u   /* () 全局页缓存写回 -> 写回的脏页数 */
 
 #define AI_FUTEX_WAIT     0
 #define AI_FUTEX_WAKE     1
@@ -37,9 +39,10 @@
 #define AI_O_RDWR    2
 #define AI_O_CREAT   0x40
 
-#define AI_PROT_READ  1
-#define AI_PROT_WRITE 2
-#define AI_PROT_EXEC  4
+#define AI_PROT_READ   1
+#define AI_PROT_WRITE  2
+#define AI_PROT_EXEC   4
+#define AI_PROT_SHARED 8    /* 共享页缓存：多进程/线程映射同一物理页，写回文件 */
 
 #define AI_CLOCK_MONOTONIC 1
 #define AI_CLOCK_REALTIME  0

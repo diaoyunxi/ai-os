@@ -824,11 +824,20 @@ void *__dso_handle = 0;
 /* ---------------- 文件映射（AI_SYS_MMAP / MUNMAP） ---------------- */
 void *mmap(void *addr, size_t len, int prot, int flags, int fd, off_t off)
 {
-    (void)addr; (void)flags;
+    (void)addr;
+    /* P23：MAP_SHARED 走内核全局页缓存（共享物理页 + 脏页写回） */
+    uint64_t p = (uint64_t)prot |
+                 ((flags & MAP_SHARED) ? (uint64_t)AI_PROT_SHARED : 0);
     uint64_t r = ai_syscall4(AI_SYS_MMAP, (uint64_t)fd, (uint64_t)off,
-                             (uint64_t)len, (uint64_t)prot);
+                             (uint64_t)len, p);
     if (r == (uint64_t)-1) { errno = ENOMEM; return (void *)-1; }
     return (void *)(uintptr_t)r;
+}
+/* P23：脏页写回（返回实际写回的页数） */
+int msync(void *addr, size_t len, int flags)
+{
+    (void)flags;
+    return (int)ai_syscall3(AI_SYS_MSYNC, (uint64_t)(uintptr_t)addr, len, 0);
 }
 int munmap(void *addr, size_t len)
 {
