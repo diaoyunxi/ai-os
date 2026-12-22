@@ -616,6 +616,21 @@ AI OS 侧用 mini-std 编译同一份源码，逐项比对 112 个条目（55 �
 （`__cxa_throw` 如实中止）；**启发式模板检测里"名字未命中"那条分支依赖
 真实 unwinder，本阶段不验证**，其余精确名与全部渲染分支不受影响。
 
+**P20 实机 11 项失败的修复链**（首次实机 `226 checks, 11 failures`）：
+1. **mini-std `map` 不是有序容器**：此前按插入顺序遍历，而 libstdc++
+   `std::map` 按 key 升序，导致 `llama_chat_builtin_templates` 与
+   `template_from_str` 两个顺序相关条目错位；另有 8 个渲染串因 `map::at`
+   取值顺序受影响。改成插入时保序（等价 key 覆盖不重复），
+   `make test-mini-map` 扩到 16 项含有序性回归。首版 `insert_sorted` 的
+   等价判断写反会丢元素，本地 `/tmp` 复现后修正为「首个 `>= key`」。
+2. **golden 十六进制转义被吞并**：生成的 C 字符串里 `\xef\xbd\x9c...`
+   后接 ASCII hex 字母时，C 编译器把 `\x9cend` 当成一个超范围转义，
+   非 ASCII 模板串（中文/全角符号）比对失败。生成器改用 `\NNN` 八进制，
+   不会被后续字符吞并。
+
+本地用 mini-std 编译同一份上游源码复现出完全相同的 11 项差异再逐一修掉，
+不是靠改断言放水。
+
 **仍未完成**：`llama.cpp` 上层（模型加载与 `llama-cli` 全链路）、可选 CPU repack 后端与 SIMD 变体；主流架构（Llama/Qwen 等）的
 完整算子族与更多量化类型（当前 Q4_0 与 Q6_K/Q8_K 点积路径）、共享页缓存
 与写回（mmap 现为私有只读按需分页）、完整正则预分词器（当前为 GPT-2
