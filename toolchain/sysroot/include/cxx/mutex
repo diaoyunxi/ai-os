@@ -1,9 +1,11 @@
 #pragma once
 #include <pthread.h>
+#include <ai/syscall.h>
 namespace std {
 class mutex { pthread_mutex_t m_; public: mutex(){pthread_mutex_init(&m_,nullptr);}
     void lock(){pthread_mutex_lock(&m_);} void unlock(){pthread_mutex_unlock(&m_);}
-    bool try_lock(){pthread_mutex_lock(&m_);return true;} };
+    bool try_lock(){pthread_mutex_lock(&m_);return true;}
+    pthread_mutex_t *native_handle(){return &m_;} };
 class recursive_mutex : public mutex {};
 class timed_mutex : public mutex {};
 template <class M> class lock_guard { M &m_; public: explicit lock_guard(M &m):m_(m){m_.lock();}
@@ -13,14 +15,30 @@ template <class M> class unique_lock { M *m_; bool own_; public:
     unique_lock(M &m, int):m_(&m),own_(false){}
     ~unique_lock(){ if(own_)m_->unlock(); }
     void lock(){if(!own_){m_->lock();own_=true;}} void unlock(){if(own_){m_->unlock();own_=false;}}
-    bool owns_lock() const { return own_; } };
-/* 单核同步执行降级：call_once 立即执行，不引入线程同步原语 */
-class once_flag { public: bool done_; constexpr once_flag():done_(false){} };
+    bool owns_lock() const { return own_; }
+    M *mutex(){ return m_; } };
+/* P22：三态 futex once（0=未执行 1=执行中 2=完成），真线程下不再有
+   "别的线程看见 done_ 已置位但 fn 还没跑完" 的窗口。 */
+class once_flag { public: volatile int state_; constexpr once_flag():state_(0){} };
 template <class F, class... A> void call_once(once_flag &f, F &&fn, A &&...a) {
-    if (!f.done_) { fn(static_cast<A&&>(a)...); f.done_ = true; }
+    int expected = 0;
+    if (__atomic_compare_exchange_n(&f.state_, &expected, 1, 0,
+                                   __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+        fn(static_cast<A&&>(a)...);
+        __atomic_store_n(&f.state_, 2, __ATOMIC_RELEASE);
+        ai_syscall4(AI_SYS_FUTEX, (uint64_t)(uintptr_t)&f.state_,
+                    AI_FUTEX_WAKE, 0, AI_FUTEX_WAKE_ALL);
+        return;
+    }
+    while (__atomic_load_n(&f.state_, __ATOMIC_ACQUIRE) != 2)
+        ai_syscall4(AI_SYS_FUTEX, (uint64_t)(uintptr_t)&f.state_,
+                    AI_FUTEX_WAIT, 1, 0);
 }
 class condition_variable { pthread_cond_t c_; public:
     condition_variable(){pthread_cond_init(&c_,nullptr);}
     void notify_one(){pthread_cond_signal(&c_);} void notify_all(){pthread_cond_broadcast(&c_);}
-    template<class M> void wait(unique_lock<M> &l){ (void)l; /* 单核降级：无等待者 */ } };
+    /* wait 期间 pthread_cond_wait 原子地释放并重获底层 mutex，
+       unique_lock 的 own_ 保持 true，析构时恰好解锁一次。 */
+    template<class M> void wait(unique_lock<M> &l){
+        pthread_cond_wait(&c_, l.mutex()->native_handle()); } };
 }

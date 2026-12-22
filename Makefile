@@ -39,7 +39,7 @@ USER_CFLAGS   := -O2 -ffreestanding -fno-builtin -fno-pic -fno-pie \
 USER_CXXFLAGS := -std=c++17 -fno-exceptions -fno-rtti -nostdinc++ \
                  -I$(CROSS_SYSROOT)/usr/include/cxx
 
-.PHONY: all clean test-libm test-ggml-scalar test-ggml-upstream inspect cmake-kernel font cross-user test-net test-wifi test-wifi-flow test-fs test-shell test-persist test-proc test-usercall test-gguf test-ggml-vecdot test-heap test-quant-infer
+.PHONY: all clean test-libm test-ggml-scalar test-ggml-upstream inspect cmake-kernel font cross-user test-net test-wifi test-wifi-flow test-fs test-shell test-persist test-proc test-thread test-usercall test-gguf test-ggml-vecdot test-heap test-quant-infer
 
 all: $(BUILD)/ai-os.img
 
@@ -628,6 +628,13 @@ test-proc:
 		-DAI_PROC_HOST_TEST -I include -I kernel tools/test_proc.c \
 		kernel/vm.c kernel/proc.c -o $(BUILD)/test_proc
 	$(BUILD)/test_proc
+
+# P22：真线程 + futex 内核状态机回归（真实 proc.c/vm.c + host 桩）
+test-thread:
+	$(CC) -O1 -g -std=gnu11 -Wall -Wextra -Wno-unused-parameter \
+		-DAI_PROC_HOST_TEST -I include -I kernel tools/test_thread.c \
+		kernel/vm.c kernel/proc.c -o $(BUILD)/test_thread
+	$(BUILD)/test_thread
 
 # 真实 GGUF 解析 + Q8_0/RMSNorm/GEMV 算子链 + malloc 回收（host 交叉验证）
 test-gguf:

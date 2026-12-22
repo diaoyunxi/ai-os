@@ -6,9 +6,10 @@ extern "C" {
 #include <sys/types.h>
 #include <stddef.h>
 typedef unsigned long pthread_t;
-typedef int pthread_mutex_t;
-typedef int pthread_cond_t;
-typedef int pthread_once_t;
+/* P22：futex 字在用户态，内核按 (uaddr, cr3) 维护等待队列 */
+typedef struct { volatile int word; } pthread_mutex_t;
+typedef struct { volatile int seq; volatile int waiters; } pthread_cond_t;
+typedef struct { volatile int done; } pthread_once_t;
 typedef struct { int unused; } pthread_mutexattr_t;
 typedef struct { int unused; } pthread_condattr_t;
 typedef struct { int unused; } pthread_attr_t;

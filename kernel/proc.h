@@ -30,7 +30,7 @@
    frame 去切换，iretq 读到栈上垃圾，随机表现为 #GP(0x10)、内核态 #PF 或
    探针无输出。资源齐备后由 spawn 末尾原子地改成 PROC_READY。 */
 enum proc_state { PROC_UNUSED = 0, PROC_READY, PROC_RUNNING, PROC_ZOMBIE,
-                  PROC_EMBRYO = 4 };
+                  PROC_EMBRYO = 4, PROC_BLOCKED = 5 };
 
 /* 与 idt.S 的 irq_common 栈布局严格一致（低地址 -> 高地址，21 项） */
 struct trap_frame {
@@ -55,6 +55,8 @@ struct proc {
     int      quantum;
     int      exit_code;
     uint64_t switches;
+    int      tgid;                   /* 0 = 进程主线程；否则为所属主线程的 pid */
+    uint64_t tstack_lo;              /* 线程私有用户栈底（0 = 主线程） */
 };
 
 void     proc_init(const struct ai_boot_info *bi);
@@ -70,6 +72,13 @@ void     proc_list(void);             /* CLI: ps */
 void     proc_mem_info(void);         /* CLI: mem */
 int      proc_isolation_selftest(void);
 int      proc_embryo_guard_selftest(void);
+int      proc_thread_group_of(const struct proc *p);
+int      proc_thread_create(uint64_t fn, uint64_t arg);
+void     proc_thread_exit_current(int status);
+int      proc_futex_wait(uint64_t uaddr, uint32_t val,
+                         const struct trap_frame *ret_frame);
+int      proc_futex_wake(uint64_t uaddr, int count);
+int      proc_futex_waiters(void);
 
 /* 调度器：由 irq_dispatch 在 IRQ0 传入当前中断帧 rsp；返回 0 表示不切换，
    否则返回下一个进程保存好的中断帧 rsp（汇编据此换栈后 iretq） */

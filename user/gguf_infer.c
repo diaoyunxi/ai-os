@@ -21,9 +21,12 @@ int ai_llama_hparams_run(char *report, size_t cap);
 int ai_llama_arch_run(char *report, size_t cap);
 int ai_llama_chat_run(char *report, size_t cap);
 int ai_chat_bpe_e2e_run(char *report, size_t cap);
+int ai_thread_run(void);
 int main(void)
 {
     static char report[8192];
+    /* P22：真线程 + futex 实机探针（独立，失败不影响后续推理链路） */
+    { int tr = ai_thread_run(); (void)tr; }
     /* P14：未修改的上游 ggml-base 本体（ggml.c/alloc/backend）真实 cgraph 测试 */
     static char baserep[2048];
     int bt0 = ai_ggml_base_run(baserep, sizeof(baserep));

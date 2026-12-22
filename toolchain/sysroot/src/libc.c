@@ -837,35 +837,158 @@ int munmap(void *addr, size_t len)
     return r;
 }
 
-/* ---------------- 单核线程降级桩 ----------------
- * 无 SMP / futex，pthread_create 把函数体在当前线程同步执行（等价 n_threads=1）。
- * AI_SYS_THREAD 由内核在同一调用栈执行，join 立即返回。
+/* ---------------- P22：真线程 + futex 同步 ----------------
+ * AI_SYS_THREAD 在内核建独立调度实体（共享地址空间、私有栈）；互斥锁、
+ * 条件变量、join、once 全部用 AI_SYS_FUTEX 在内核等待队列上睡眠。
+ * 单核抢占调度下仍需真原子指令：切线程可能发生在任意两条指令之间。
  */
+#define AI_THR_MAX 16
+struct ai_thr_ent {
+    pthread_t tid;
+    volatile int done;
+    void *(*fn)(void *);
+    void *arg;
+    void *ret;
+};
+static struct ai_thr_ent g_thr[AI_THR_MAX];
+
+static void *ai_thread_trampoline(void *p)
+{
+    struct ai_thr_ent *e = (struct ai_thr_ent *)p;
+    void *r = e->fn(e->arg);
+    e->ret = r;
+    __atomic_store_n(&e->done, 1, __ATOMIC_RELEASE);
+    ai_syscall4(AI_SYS_FUTEX, (uint64_t)(uintptr_t)&e->done,
+                AI_FUTEX_WAKE, 0, AI_FUTEX_WAKE_ALL);
+    ai_syscall3(AI_SYS_TEXIT, 0, 0, 0);      /* 不返回 */
+    return r;
+}
+
+static uint64_t ai_futex_wait(const volatile int *w, uint32_t val)
+{
+    return ai_syscall4(AI_SYS_FUTEX, (uint64_t)(uintptr_t)w,
+                       AI_FUTEX_WAIT, val, 0);
+}
+static uint64_t ai_futex_wake(const volatile int *w, int n)
+{
+    return ai_syscall4(AI_SYS_FUTEX, (uint64_t)(uintptr_t)w,
+                       AI_FUTEX_WAKE, 0, (uint64_t)(uint32_t)n);
+}
+
 int pthread_create(pthread_t *t, const void *attr, void *(*fn)(void *), void *arg)
 {
     (void)attr;
     if (!fn) return EINVAL;
-    if (t) *t = (pthread_t)1;
-    ai_syscall3(AI_SYS_THREAD, (uint64_t)(uintptr_t)fn,
-                (uint64_t)(uintptr_t)arg, 0);
+    int slot = -1;
+    for (int i = 0; i < AI_THR_MAX; ++i)
+        if (__atomic_load_n(&g_thr[i].tid, __ATOMIC_ACQUIRE) == 0) { slot = i; break; }
+    if (slot < 0) return EAGAIN;
+    struct ai_thr_ent *e = &g_thr[slot];
+    e->fn = fn; e->arg = arg; e->ret = 0;
+    __atomic_store_n(&e->done, 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&e->tid, (pthread_t)(uintptr_t)-1, __ATOMIC_RELEASE);
+    uint64_t r = ai_syscall3(AI_SYS_THREAD,
+                             (uint64_t)(uintptr_t)ai_thread_trampoline,
+                             (uint64_t)(uintptr_t)e, 0);
+    if ((int64_t)r < 0) {
+        __atomic_store_n(&e->tid, 0, __ATOMIC_RELEASE);
+        return EAGAIN;
+    }
+    __atomic_store_n(&e->tid, (pthread_t)r, __ATOMIC_RELEASE);
+    if (t) *t = (pthread_t)r;
     return 0;
 }
-int pthread_join(pthread_t t, void **ret) { (void)t; if (ret) *ret = 0; return 0; }
-pthread_t pthread_self(void) { return (pthread_t)1; }
+
+int pthread_join(pthread_t t, void **ret)
+{
+    struct ai_thr_ent *e = 0;
+    for (int i = 0; i < AI_THR_MAX; ++i)
+        if (__atomic_load_n(&g_thr[i].tid, __ATOMIC_ACQUIRE) == t) {
+            e = &g_thr[i]; break;
+        }
+    if (!e) return EINVAL;
+    while (!__atomic_load_n(&e->done, __ATOMIC_ACQUIRE)) ai_futex_wait(&e->done, 0);
+    if (ret) *ret = e->ret;
+    __atomic_store_n(&e->tid, 0, __ATOMIC_RELEASE);
+    return 0;
+}
+
+pthread_t pthread_self(void) { return (pthread_t)ai_syscall0(AI_SYS_GETPID); }
+
+/* 三态互斥：0=未锁，1=已锁无等待者，2=已锁有等待者 */
 int pthread_mutex_init(pthread_mutex_t *m, const void *a)
-{ (void)a; if (m) *m = (pthread_mutex_t)0; return 0; }
-int pthread_mutex_lock(pthread_mutex_t *m) { (void)m; return 0; }
-int pthread_mutex_unlock(pthread_mutex_t *m) { (void)m; return 0; }
+{ (void)a; if (!m) return EINVAL;
+  __atomic_store_n(&m->word, 0, __ATOMIC_RELEASE); return 0; }
+int pthread_mutex_lock(pthread_mutex_t *m)
+{
+    if (!m) return EINVAL;
+    int expected = 0;
+    if (__atomic_compare_exchange_n(&m->word, &expected, 1, 0,
+                                    __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) return 0;
+    for (;;) {
+        int old = __atomic_exchange_n(&m->word, 2, __ATOMIC_ACQUIRE);
+        if (old == 0) return 0;
+        ai_futex_wait(&m->word, 2);
+    }
+}
+int pthread_mutex_unlock(pthread_mutex_t *m)
+{
+    if (!m) return EINVAL;
+    int old = __atomic_exchange_n(&m->word, 0, __ATOMIC_RELEASE);
+    if (old == 2) ai_futex_wake(&m->word, 1);
+    return 0;
+}
 int pthread_mutex_destroy(pthread_mutex_t *m) { (void)m; return 0; }
+
 int pthread_cond_init(pthread_cond_t *c, const void *a)
-{ (void)a; if (c) *c = (pthread_cond_t)0; return 0; }
+{ (void)a; if (!c) return EINVAL;
+  __atomic_store_n(&c->seq, 0, __ATOMIC_RELEASE);
+  __atomic_store_n(&c->waiters, 0, __ATOMIC_RELEASE); return 0; }
 int pthread_cond_wait(pthread_cond_t *c, pthread_mutex_t *m)
-{ (void)c; (void)m; return 0; }
-int pthread_cond_signal(pthread_cond_t *c) { (void)c; return 0; }
-int pthread_cond_broadcast(pthread_cond_t *c) { (void)c; return 0; }
+{
+    if (!c || !m) return EINVAL;
+    int seq = __atomic_load_n(&c->seq, __ATOMIC_ACQUIRE);
+    __atomic_fetch_add(&c->waiters, 1, __ATOMIC_ACQ_REL);
+    pthread_mutex_unlock(m);
+    for (;;) {
+        ai_futex_wait(&c->seq, (uint32_t)seq);
+        if (__atomic_load_n(&c->seq, __ATOMIC_ACQUIRE) != seq) break;
+    }
+    __atomic_fetch_sub(&c->waiters, 1, __ATOMIC_ACQ_REL);
+    pthread_mutex_lock(m);
+    return 0;
+}
+int pthread_cond_signal(pthread_cond_t *c)
+{
+    if (!c) return EINVAL;
+    __atomic_fetch_add(&c->seq, 1, __ATOMIC_RELEASE);
+    ai_futex_wake(&c->seq, 1);
+    return 0;
+}
+int pthread_cond_broadcast(pthread_cond_t *c)
+{
+    if (!c) return EINVAL;
+    __atomic_fetch_add(&c->seq, 1, __ATOMIC_RELEASE);
+    ai_futex_wake(&c->seq, AI_FUTEX_WAKE_ALL);
+    return 0;
+}
 int pthread_cond_destroy(pthread_cond_t *c) { (void)c; return 0; }
+
 int pthread_once(pthread_once_t *o, void (*fn)(void))
-{ if (o && !*o) { *o = 1; if (fn) fn(); } return 0; }
+{
+    if (!o) return EINVAL;
+    int expected = 0;
+    if (__atomic_compare_exchange_n(&o->done, &expected, 1, 0,
+                                    __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+        if (fn) fn();
+        __atomic_store_n(&o->done, 2, __ATOMIC_RELEASE);
+        ai_futex_wake(&o->done, AI_FUTEX_WAKE_ALL);
+        return 0;
+    }
+    while (__atomic_load_n(&o->done, __ATOMIC_ACQUIRE) != 2)
+        ai_futex_wait(&o->done, 1);
+    return 0;
+}
 int sched_setaffinity(int pid, size_t sz, const void *mask)
 { (void)pid; (void)sz; (void)mask; return 0; }
 int sched_getaffinity(int pid, size_t sz, void *mask)

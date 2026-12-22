@@ -11,6 +11,7 @@ extern int errno;
 #define EBADF   9
 #define ENOMEM  12
 #define EACCES  13
+#define EAGAIN  11
 #define EINVAL  22
 #define ENOSYS  38
 #define ERANGE  34

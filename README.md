@@ -644,10 +644,26 @@ P12 的 Python BPE 规则（含 C 侧 `token_id()` 未登录回落到 unk 的语
 CI 硬断言（**309 检查**）。宿主回归只跑渲染段，编码/解码留给实机在
 `ai_bpe_run` 加载词表后跑全链路——不伪造桩结果。
 
+**P22：真线程 + futex（单核抢占式并发）**。此前 `pthread_create` 是「在当前栈同步执行」的降级桩、互斥/条件变量是空壳、未完成清单里一直挂着「多核/真线程/futex」。本阶段把调度实体从「进程」扩到「线程组」：
+
+| 层 | 实现 |
+|---|---|
+| syscall | `AI_SYS_THREAD` 改为真线程创建；新增 `AI_SYS_FUTEX`（WAIT/WAKE，4 个 ABI 参数）与 `AI_SYS_TEXIT`（只结束当前线程） |
+| 内核 | `struct proc` 加 `tgid` / `tstack_lo`，新增 `PROC_BLOCKED` 与 futex 等待队列（按 `uaddr + cr3` 匹配）；线程共享 vm/堆/fd/VMA，私有 32 KiB 用户栈、内核栈与 trap_frame |
+| 恢复帧 | `ai_syscall_entry` 在切内核栈前把 16 个用户寄存器按 `trap_frame` 布局存入 `g_syscall_frame`；`futex_wait` 阻塞时据此构造 iret 帧，唤醒后**精确回到 syscall 下一条指令**，无执行回滚 |
+| 调度/回收 | `sched_frame` 允许 BLOCKED/ZOMBIE 从 syscall 内核栈上的 IRQ0 帧切走；`reap_zombies` 两遍（先线程后主线程），避免提前销毁共享页表；主线程退出终止同组线程 |
+| libc | pthread 三态互斥（0/1/2）、cond 的 seq+waiters、join / once 全部走 futex 等待队列；同步用 GCC `__atomic_*` 内建（x86-64 基线 `lock cmpxchg`，无需 libatomic） |
+| mini-std | `std::atomic` / `condition_variable` / `call_once` / `std::thread` 换成真语义；`hardware_concurrency()` 仍为 1（**单核**，不是 SMP） |
+
+`make test-thread` 用真实 `proc.c`/`vm.c` + host 桩跑 **28 项**内核回归：线程创建与共享页表、私有栈映射、futex 值变化快路径、等待恢复帧的全部寄存器、BLOCKED 切走、唤醒计数与跨字隔离、线程/线程组退出回收。实机探针 `user/thread_probe.c` 由 `ci-cross-check.sh` 编进 `gguf_infer.elf`：3 个真线程各做 1000 次原子累加（合计 3000）、主线程裸 `futex_wait` 睡在标志上由工作线程写回并唤醒、再用 `pthread_cond_wait` + `pthread_join` 收尾，开机打印
+`AI OS threads+futex: PASS (3 threads, 3000 increments, cond wait + join)`，CI 升为硬断言。既有 `test-proc` / `test-usercall` / `test-efi` / `test-isa-baseline` / `test-gs` / `test-mini-map` 全部保持通过。
+
+**口径**：这是单核上的抢占式真线程与真 futex（内核等待队列 + 阻塞/唤醒），不是多核 SMP；上游 `ggml-cpu` 的 threadpool 因此具备了真正并发执行的基础，但当前计算图仍以 `n_threads=1` 跑。
+
 **仍未完成**：`llama.cpp` 上层（模型加载与 `llama-cli` 全链路）、可选 CPU repack 后端与 SIMD 变体；主流架构（Llama/Qwen 等）的
 完整算子族与更多量化类型（当前 Q4_0 与 Q6_K/Q8_K 点积路径）、共享页缓存
 与写回（mmap 现为私有只读按需分页）、完整正则预分词器（当前为 GPT-2
-类别简化版）、meta 后端、多核/真线程/futex、完整 libstdc++ 与异常。
+类别简化版）、meta 后端、多核 SMP（P22 已实现单核真线程/futex）、完整 libstdc++ 与异常。
 
 ## AI Shell（仿 zsh 的 aish）
 

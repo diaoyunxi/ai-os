@@ -56,6 +56,8 @@ void proc_hw_activate(const struct proc *p)
 void proc_hw_enter_idle(void) { ++n_idle; last_cr3 = vm_kernel_cr3(); }
 void proc_hw_idle_wait(void) { }
 void proc_hw_idle_wait_from_syscall(void) { }
+/* P22：host 回归下 futex 字的替身（test_thread.c 提供可变的模拟值） */
+uint32_t proc_host_futex_load(uint64_t uaddr) { (void)uaddr; return 0; }
 
 /* ---------------- 最小 ELF64 ---------------- */
 struct mini_elf {

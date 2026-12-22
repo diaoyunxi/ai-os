@@ -22,8 +22,15 @@
 #define AI_SYS_CLOCK  10u   /* (clk_id, struct ai_timespec *out) -> 单调纳秒 */
 #define AI_SYS_MMAP   11u   /* (fd, uint64_t off, uint64_t len, int prot) -> 虚拟地址 */
 #define AI_SYS_MUNMAP 12u   /* (uint64_t addr, uint64_t len) -> 0 */
-#define AI_SYS_THREAD 13u   /* (fn, arg, 0) 单核协作式：在当前线程同步执行 */
+#define AI_SYS_THREAD 13u   /* (fn, arg, 0) -> tid：在当前进程地址空间内创建真线程 */
 #define AI_SYS_XCR0   14u   /* () -> XCR0 位掩码（0 表示 AVX 不可用） */
+#define AI_SYS_FUTEX  15u   /* (uint32_t *uaddr, int op, uint32_t val, int nr_wake) */
+#define AI_SYS_TEXIT  16u   /* (status) 只结束当前线程，不返回 */
+
+#define AI_FUTEX_WAIT     0
+#define AI_FUTEX_WAKE     1
+#define AI_FUTEX_WAKE_ALL 0x7fffffff
+/* FUTEX_WAIT 返回 1 表示 uaddr 的值已变（不必睡），调用方应重新检查条件 */
 
 #define AI_O_RDONLY  0
 #define AI_O_WRONLY  1

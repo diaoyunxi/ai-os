@@ -22,6 +22,9 @@ struct ai_percpu {
 
 static struct ai_percpu g_cpu;
 static uint8_t g_sys_stack[16384] __attribute__((aligned(16)));
+/* P22：futex_wait 阻塞后由调度器切走，唤醒时必须用完整用户现场构造 iret
+   帧；入口汇编在切栈前把全部寄存器按 trap_frame 布局存到这里。 */
+struct trap_frame g_syscall_frame __attribute__((used));
 
 extern void ai_syscall_entry(void);
 uint64_t ai_syscall_handler(uint64_t num, uint64_t a1, uint64_t a2,
@@ -51,8 +54,7 @@ uint64_t ai_syscall_handler(uint64_t num, uint64_t a1, uint64_t a2,
         console_serial_write((const char *)(uintptr_t)a2, a3);
         return a3;
     case AI_SYS_EXIT: {
-        struct proc *pe = proc_current();
-        if (pe) usercall_on_exit(pe->pid);
+        /* fd/VMA 由 proc_exit_current 按线程组统一回收 */
         proc_exit_current((int)a1);
         proc_hw_idle_wait_from_syscall();     /* 开中断等 IRQ0 调度切走，不再返回 */
         return 0;
@@ -86,7 +88,23 @@ uint64_t ai_syscall_handler(uint64_t num, uint64_t a1, uint64_t a2,
     case AI_SYS_MUNMAP:
         return (uint64_t)(int64_t)usercall_munmap(a1, a2);
     case AI_SYS_THREAD:
-        return usercall_thread(a1, a2);
+        return (uint64_t)(int64_t)usercall_thread(a1, a2);
+    case AI_SYS_FUTEX:
+        if (a2 == AI_FUTEX_WAIT) {
+            int rc = proc_futex_wait(a1, (uint32_t)a3, &g_syscall_frame);
+            if (rc < 0) return (uint64_t)-1;
+            if (rc > 0) return 1;           /* 值已变：用户态重试，不必睡 */
+            /* 已 BLOCKED：在内核态等 IRQ0 由调度器切到别的线程，不返回 */
+            proc_hw_idle_wait_from_syscall();
+            return 0;
+        }
+        if (a2 == AI_FUTEX_WAKE)
+            return (uint64_t)(int64_t)proc_futex_wake(a1, (int)a4);
+        return (uint64_t)-1;
+    case AI_SYS_TEXIT:
+        proc_thread_exit_current((int)a1);
+        proc_hw_idle_wait_from_syscall();
+        return 0;
     case AI_SYS_XCR0:
         return proc_hw_xcr0();
     default:
@@ -124,6 +142,24 @@ __asm__(
     ".type ai_syscall_entry, @function\n"
     "ai_syscall_entry:\n"
     "    swapgs\n"
+    /* P22：切内核栈前保存完整用户现场（rsp 此刻仍是用户栈）。
+       futex 阻塞唤醒后用这份现场构造 iret 帧，精确回到 syscall 之后。 */
+    "    movq %rax, g_syscall_frame+0(%rip)\n"
+    "    movq %rbx, g_syscall_frame+8(%rip)\n"
+    "    movq %rcx, g_syscall_frame+16(%rip)\n"     /* 用户 rip */
+    "    movq %rdx, g_syscall_frame+24(%rip)\n"
+    "    movq %rsi, g_syscall_frame+32(%rip)\n"
+    "    movq %rdi, g_syscall_frame+40(%rip)\n"
+    "    movq %rbp, g_syscall_frame+48(%rip)\n"
+    "    movq %r8,  g_syscall_frame+56(%rip)\n"
+    "    movq %r9,  g_syscall_frame+64(%rip)\n"
+    "    movq %r10, g_syscall_frame+72(%rip)\n"
+    "    movq %r11, g_syscall_frame+80(%rip)\n"     /* 用户 rflags */
+    "    movq %r12, g_syscall_frame+88(%rip)\n"
+    "    movq %r13, g_syscall_frame+96(%rip)\n"
+    "    movq %r14, g_syscall_frame+104(%rip)\n"
+    "    movq %r15, g_syscall_frame+112(%rip)\n"
+    "    movq %rsp, g_syscall_frame+160(%rip)\n"    /* 用户 rsp */
     "    movq %rsp, %gs:0\n"
     "    movq %gs:8, %rsp\n"
     "    pushq %r11\n"              /* sysret 用的 rflags */

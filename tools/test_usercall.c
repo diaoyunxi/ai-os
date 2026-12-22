@@ -31,6 +31,11 @@ static struct { uint64_t va, pa; } g_mapped[512];
 static int g_map_count;
 
 struct proc *proc_current(void) { g_proc.pid = g_pid; g_proc.vm = &g_fake_vm; return &g_proc; }
+/* P22：usercall.c 的 fd/VMA 按线程组归属，THREAD 转给 proc 层 */
+int proc_thread_group_of(const struct proc *p)
+{ return p ? (p->tgid ? p->tgid : p->pid) : 0; }
+int proc_thread_create(uint64_t fn, uint64_t arg)
+{ (void)fn; (void)arg; return -1; }
 int proc_check_user_range(const void *p, uint64_t n)
 { (void)p; (void)n; return 0; }
 uint64_t irq_ticks(void) { return g_ticks; }

@@ -5,6 +5,7 @@
 #include <stdint.h>
 #include <ai/elf64.h>
 #include <ai/boot_info.h>
+#include <ai/syscall.h>
 #include "proc.h"
 #include "vm.h"
 #include "pmm.h"
@@ -14,6 +15,21 @@
 extern int usercall_page_fault(uint64_t addr);  /* kernel/usercall.c 按需分页 */
 extern void usercall_on_exit(int pid);
 #endif
+
+/* P22：线程共享所属主线程的 vm_space / 堆 / fd 表，但有独立用户栈、
+   内核栈与中断帧。线程栈放在 0x0E000000 以下按槽位切分的独立区域，
+   与主栈 0x10000000、mmap 区 0x20000000 及 ELF/堆 0x400000 均不重叠。 */
+#define PROC_TSTACK_BASE 0x0e000000ULL
+#define PROC_TSTACK      (8 * VM_PAGE)     /* 32 KiB */
+
+/* futex 等待队列：按 (用户虚拟地址, cr3) 匹配，单核上无需哈希桶 */
+struct futex_wait {
+    uint64_t uaddr;
+    uint64_t cr3;
+    struct proc *p;
+    int      used;
+};
+static struct futex_wait g_futex[PROC_MAX * 2];
 
 static struct proc procs[PROC_MAX];
 static struct proc *g_cur;              /* NULL = 内核 idle */
@@ -193,20 +209,203 @@ fail:
     return -1;
 }
 
+/* ---------------- P22：真线程 + futex ---------------- */
+int proc_thread_group_of(const struct proc *p)
+{ return p ? (p->tgid ? p->tgid : p->pid) : 0; }
+
+static int group_has_live(int owner)
+{
+    for (int i = 0; i < PROC_MAX; ++i) {
+        const struct proc *p = &procs[i];
+        if (p->state == PROC_UNUSED || p->state == PROC_ZOMBIE ||
+            p->state == PROC_EMBRYO) continue;
+        if (proc_thread_group_of(p) == owner) return 1;
+    }
+    return 0;
+}
+
+static void futex_drop(struct proc *p)
+{
+    for (int i = 0; i < PROC_MAX * 2; ++i)
+        if (g_futex[i].used && g_futex[i].p == p) g_futex[i].used = 0;
+}
+
+/* 真实内核里当前 cr3 就是进程页表，内核态可直接读用户 VA；host 回归跑在
+   Linux 页表下，由测试提供同名替身返回模拟的 futex 字。 */
+#if defined(AI_PROC_HOST_TEST)
+extern uint32_t proc_host_futex_load(uint64_t uaddr);
+static uint32_t futex_word(uint64_t u) { return proc_host_futex_load(u); }
+#else
+static uint32_t futex_word(uint64_t u)
+{ return *(volatile uint32_t *)(uintptr_t)u; }
+#endif
+
+/* 在当前进程地址空间内创建一个可被轮转调度器独立选中的线程。
+   共享 vm/brk/fd 表/VMA（usercall 层按 tgid 归属），但有自己的用户栈、
+   内核栈与 trap_frame；fn 是用户态 trampoline 地址，arg 是它的参数。 */
+int proc_thread_create(uint64_t fn, uint64_t arg)
+{
+    struct proc *parent = g_cur;
+    if (!parent || !parent->vm) return -1;
+    if (proc_check_user_range((const void *)(uintptr_t)fn, 1)) return -1;
+    struct proc *p = slot_alloc();
+    if (!p) return -1;
+    int slot = (int)(p - procs);
+    memzero(p, sizeof(*p));
+    p->pid = g_next_pid++;
+    p->tgid = proc_thread_group_of(parent);
+    p->state = PROC_EMBRYO;
+    sname(p->name, "thread", PROC_NAME);
+    p->vm = parent->vm;
+    p->kstack = pmm_alloc(PROC_KSTACK / VM_PAGE);
+    if (!p->kstack) goto fail;
+    p->kstack_top = (uint64_t)(uintptr_t)p->kstack + PROC_KSTACK;
+    p->tstack_lo = PROC_TSTACK_BASE - (uint64_t)(slot + 1) * PROC_TSTACK;
+    p->ustack_top = p->tstack_lo + PROC_TSTACK;
+    p->brk_start = parent->brk_start;
+    p->brk = parent->brk;
+#if !defined(AI_PROC_HOST_TEST)
+    /* 与 spawn/sbrk/补页同理：pmm_alloc 清零恒等映射页时可能撞上已登记的
+       用户 R-X 页，CR0.WP=1 下 supervisor 写会 #PF。先在内核 cr3 下分配。 */
+    vm_activate(vm_kernel_cr3());
+#endif
+    for (uint64_t va = p->tstack_lo; va < p->ustack_top; va += VM_PAGE) {
+        void *pa = pmm_alloc(1);
+        if (!pa) goto fail;
+        if (vm_map(p->vm, va, (uint64_t)(uintptr_t)pa, VM_U | VM_W)) {
+            pmm_free(pa, 1); goto fail;
+        }
+    }
+    {
+        uint64_t pa = 0; uint32_t fl = 0;
+        if (vm_lookup(p->vm, p->ustack_top - VM_PAGE, &pa, &fl)) goto fail;
+        uint64_t *top = (uint64_t *)(uintptr_t)(pa + VM_PAGE - 16);
+        top[0] = 0; top[1] = 0;
+    }
+#if !defined(AI_PROC_HOST_TEST)
+    vm_activate(parent->vm->cr3);
+#endif
+    build_frame(p, fn);
+    p->saved.rdi = arg;
+    p->frame = frame_slot(p);
+    p->quantum = PROC_QUANTUM;
+    p->state = PROC_READY;
+    console_puts("proc: thread tid="); console_put_u64((uint64_t)p->pid);
+    console_puts(" tgid="); console_put_u64((uint64_t)p->tgid);
+    console_puts(" stack="); console_put_hex(p->tstack_lo);
+    console_puts("\n");
+    return p->pid;
+
+fail:
+    console_puts("proc: thread create failed\n");
+    if (p->tstack_lo)
+        for (uint64_t va = p->tstack_lo; va < p->ustack_top; va += VM_PAGE)
+            vm_unmap(p->vm, va, 1);
+    if (p->kstack) pmm_free(p->kstack, PROC_KSTACK / VM_PAGE);
+#if !defined(AI_PROC_HOST_TEST)
+    vm_activate(parent->vm->cr3);
+#endif
+    memzero(p, sizeof(*p));
+    return -1;
+}
+
+/* futex 等待：值已变则返回 1 让用户态重试；否则登记等待项并把当前线程
+   置 BLOCKED。ret_frame 是 syscall 入口保存的完整用户态现场，唤醒后用它
+   构造 iret 帧，精确回到 syscall 之后的下一条指令（无执行回滚）。 */
+int proc_futex_wait(uint64_t uaddr, uint32_t val,
+                    const struct trap_frame *ret_frame)
+{
+    struct proc *p = g_cur;
+    if (!p || !p->vm || !ret_frame) return -1;
+    if (proc_check_user_range((const void *)(uintptr_t)uaddr, 4)) return -1;
+    if (futex_word(uaddr) != val) return 1;
+    int slot = -1;
+    for (int i = 0; i < PROC_MAX * 2; ++i)
+        if (!g_futex[i].used) { slot = i; break; }
+    if (slot < 0) return -1;
+    struct futex_wait *w = &g_futex[slot];
+    w->used = 1; w->uaddr = uaddr; w->cr3 = p->vm->cr3; w->p = p;
+    memcopy(&p->saved, ret_frame, sizeof(struct trap_frame));
+    p->saved.rax = 0;                    /* futex_wait 的返回值 */
+    p->saved.rip = ret_frame->rcx;       /* syscall 后的指令 */
+    p->saved.rflags = ret_frame->r11;    /* syscall 前的 RFLAGS */
+    p->saved.cs = PROC_CS3;
+    p->saved.ss = PROC_SS3;
+    p->saved.vector = 32;
+    p->saved.errcode = 0;
+    p->state = PROC_BLOCKED;
+    p->quantum = 0;
+    return 0;
+}
+
+int proc_futex_wake(uint64_t uaddr, int count)
+{
+    struct proc *self = g_cur;
+    uint64_t cr3 = self && self->vm ? self->vm->cr3 : 0;
+    int woke = 0;
+    for (int i = 0; i < PROC_MAX * 2; ++i) {
+        struct futex_wait *w = &g_futex[i];
+        if (!w->used || w->uaddr != uaddr || w->cr3 != cr3) continue;
+        if (count != AI_FUTEX_WAKE_ALL && woke >= count) break;
+        w->used = 0;
+        if (w->p && w->p->state == PROC_BLOCKED) {
+            w->p->state = PROC_READY;
+            w->p->quantum = PROC_QUANTUM;
+            ++woke;
+        }
+    }
+    return woke;
+}
+
+int proc_futex_waiters(void)
+{
+    int n = 0;
+    for (int i = 0; i < PROC_MAX * 2; ++i) if (g_futex[i].used) ++n;
+    return n;
+}
+
+void proc_thread_exit_current(int status)
+{
+    if (!g_cur) return;
+    console_puts("proc: tid="); console_put_u64((uint64_t)g_cur->pid);
+    console_puts(" texit("); console_put_u64((uint64_t)(uint32_t)status);
+    console_puts(")\n");
+    int owner = proc_thread_group_of(g_cur);
+    futex_drop(g_cur);
+    g_cur->state = PROC_ZOMBIE;
+    g_cur->exit_code = status;
+    g_cur->quantum = 0;
+#if !defined(AI_PROC_HOST_TEST)
+    if (!group_has_live(owner)) usercall_on_exit(owner);
+#endif
+}
+
 /* ---------------- 调度器 ---------------- */
 /* 回收已退出进程的页表与内核栈；仍被本次中断帧占用的栈必须延迟回收 */
 static void reap_zombies(uint64_t active_frame)
 {
-    for (int i = 0; i < PROC_MAX; ++i) {
-        struct proc *p = &procs[i];
-        if (p->state != PROC_ZOMBIE || p == g_cur) continue;
-        if (p->kstack && active_frame >= (uint64_t)(uintptr_t)p->kstack &&
-            active_frame < p->kstack_top) continue;
-        console_puts("proc: reap pid="); console_put_u64((uint64_t)p->pid);
-        console_puts("\n");
-        if (p->vm) vm_space_destroy(p->vm);
-        if (p->kstack) pmm_free(p->kstack, PROC_KSTACK / VM_PAGE);
-        memzero(p, sizeof(*p));
+    /* 两遍：先回收线程（其用户栈挂在共享 vm 上，主线程页表必须还在），
+       再回收主线程销毁 vm。顺序反了会对已释放的页表做 vm_unmap。 */
+    for (int pass = 0; pass < 2; ++pass) {
+        for (int i = 0; i < PROC_MAX; ++i) {
+            struct proc *p = &procs[i];
+            if (p->state != PROC_ZOMBIE || p == g_cur) continue;
+            if ((pass == 0) != (p->tstack_lo != 0)) continue;
+            if (p->kstack && active_frame >= (uint64_t)(uintptr_t)p->kstack &&
+                active_frame < p->kstack_top) continue;
+            console_puts("proc: reap pid="); console_put_u64((uint64_t)p->pid);
+            console_puts("\n");
+            if (p->tstack_lo) {
+                for (uint64_t va = p->tstack_lo; va < p->ustack_top;
+                     va += VM_PAGE) vm_unmap(p->vm, va, 1);
+                futex_drop(p);
+                if (p->kstack) pmm_free(p->kstack, PROC_KSTACK / VM_PAGE);
+            } else {
+                if (p->vm) vm_space_destroy(p->vm);
+                if (p->kstack) pmm_free(p->kstack, PROC_KSTACK / VM_PAGE);
+            }
+            memzero(p, sizeof(*p));
+        }
     }
 }
 
@@ -241,7 +440,11 @@ uint64_t sched_frame(uint64_t frame_rsp)
            （kernel main flow 再也不恢复，开机探针全部缺失、只剩中断日志刷屏）。
            ZOMBIE 的帧无需保存，直接落到 pick_next 即可。 */
         if ((f->cs & 3) != 3) {
-            if (g_cur->state != PROC_ZOMBIE) return 0;
+            /* ZOMBIE 与 P22 的 futex BLOCKED 都从 syscall 内核栈上
+               sti;hlt 等 IRQ0 切走：它们的 saved 帧已由退出/等待路径
+               构造好，绝不能被这个内核态中断帧覆盖。 */
+            if (g_cur->state != PROC_ZOMBIE && g_cur->state != PROC_BLOCKED)
+                return 0;
         } else {
             memcopy(&g_cur->saved, f, sizeof(struct trap_frame));
             g_cur->frame = frame_rsp;
@@ -294,9 +497,28 @@ void proc_exit_current(int status)
     console_puts("proc: pid="); console_put_u64((uint64_t)g_cur->pid);
     console_puts(" exit("); console_put_u64((uint64_t)(uint32_t)status);
     console_puts(")\n");
+    int owner = proc_thread_group_of(g_cur);
+    int leader = (g_cur->tgid == 0);
+    futex_drop(g_cur);
+    /* 主线程退出 = 进程退出：同组线程一并终止，避免它们在已回收的
+       共享 vm / fd 表上继续运行。 */
+    if (leader) {
+        for (int i = 0; i < PROC_MAX; ++i) {
+            struct proc *p = &procs[i];
+            if (p == g_cur || p->tgid != owner) continue;
+            if (p->state == PROC_UNUSED || p->state == PROC_ZOMBIE) continue;
+            futex_drop(p);
+            p->state = PROC_ZOMBIE;
+            p->exit_code = 137;
+            p->quantum = 0;
+        }
+    }
     g_cur->state = PROC_ZOMBIE;
     g_cur->exit_code = status;
     g_cur->quantum = 0;
+#if !defined(AI_PROC_HOST_TEST)
+    if (!group_has_live(owner)) usercall_on_exit(owner);
+#endif
 }
 
 int proc_kill(int pid)
@@ -339,9 +561,8 @@ int proc_on_exception(uint64_t vector, uint64_t frame_rsp)
         console_puts(" fault_addr="); console_put_hex(fa);
     }
     console_puts(" (fault stayed inside its address space)\n");
-#if !defined(AI_PROC_HOST_TEST)
-    if (g_cur) usercall_on_exit(g_cur->pid);  /* 回收 fd 与按需分页驻留页 */
-#endif
+    /* fd / VMA 回收由 proc_exit_current 按线程组统一判断，避免某个线程
+       异常退出就把整个进程共享的映射与 fd 表清掉。 */
     proc_exit_current(128 + (int)vector);
     return 1;
 }
@@ -368,6 +589,10 @@ int proc_check_user_range(const void *p, uint64_t len)
     if (g_cur->brk > g_cur->brk_start &&
         va >= g_cur->brk_start && va < g_cur->brk &&
         len <= g_cur->brk - va)
+        return 0;
+    /* P22：线程私有用户栈由 proc_thread_create 逐页映射，按进程归属放行 */
+    if (g_cur->tstack_lo && va >= g_cur->tstack_lo && va < g_cur->ustack_top &&
+        len <= g_cur->ustack_top - va)
         return 0;
     return vm_check_user(g_cur->vm, va, len);
 }
@@ -434,6 +659,7 @@ static const char *state_name(int s)
     case PROC_EMBRYO: return "EMBRYO";
     case PROC_RUNNING: return "RUNNING";
     case PROC_ZOMBIE: return "ZOMBIE";
+    case PROC_BLOCKED: return "BLOCKED";
     default: return "-";
     }
 }

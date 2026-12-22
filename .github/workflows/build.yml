@@ -49,7 +49,7 @@ jobs:
           echo "::notice::entries: ELF=$(readelf -h build/bootx64.so | grep 'Entry point') PE=$(objdump -f build/BOOTX64.EFI | grep -i 'start address')"
           echo "::notice::PE sections: $(objdump -h build/BOOTX64.EFI | grep -E '^ *[0-9]+ ' | tr '\n' '|')"
           for t in test-net test-wifi test-wifi-flow test-fs test-shell \
-                   test-persist test-proc test-pmm test-vm-fallback test-lfn test-gs test-libm test-ggml-scalar test-ggml-upstream test-ggml-vecdot test-quant-infer test-step-infer test-transformer test-llama test-llama-generic test-bpe test-quant-llama test-ggml-base test-demand-probe test-freestanding-math test-heap test-usercall test-gguf test-efi test-gguf-loader test-vsnprintf test-ggml-cpu test-gguf-upstream test-fat-pread test-upstream-graph test-llama-hparams test-llama-arch test-mini-map test-llama-chat test-chat-bpe-e2e; do
+                   test-persist test-proc test-pmm test-vm-fallback test-lfn test-gs test-libm test-ggml-scalar test-ggml-upstream test-ggml-vecdot test-quant-infer test-step-infer test-transformer test-llama test-llama-generic test-bpe test-quant-llama test-ggml-base test-demand-probe test-freestanding-math test-heap test-usercall test-gguf test-efi test-gguf-loader test-vsnprintf test-ggml-cpu test-gguf-upstream test-fat-pread test-upstream-graph test-llama-hparams test-llama-arch test-mini-map test-llama-chat test-chat-bpe-e2e test-thread; do
             echo "::group::$t"
             if make "$t" > /tmp/mk.log 2>&1; then
               echo "::endgroup::"
@@ -245,6 +245,7 @@ jobs:
             echo "::notice::faultsym: $(python3 tools/ci_fault_symbol.py build/serial.log 2>/dev/null | tr '\n' '|')"
             echo "::notice::probe lines: $(grep -aiE 'gguf|ggml|scalar|upstream|infer|token|pid=3|exit\(|open|read' build/debugcon.log build/serial.log | tail -100 | tr '\n' '|')"
             echo "::notice::p21 lines: $(grep -aE 'chat bpe|chat->BPE|llama.cpp chat ->' build/serial.log build/debugcon.log | tail -40 | tr '\n' '|')"
+           echo "::notice::p22 lines: $(grep -aE 'P22 |threads\+futex|proc: thread|texit\(' build/serial.log build/debugcon.log | tail -60 | tr '\n' '|')"
             echo "::notice::quant lines: $(grep -aE 'quant:|quant logits|AI OS quant token|GGUF_INF|autorun:' build/serial.log | head -60 | tr '\n' '|')"
             if (( QRC != 124 )); then
               echo "::warning::QEMU exited with rc=$QRC before timeout (no-reboot or firmware exit)"
@@ -330,6 +331,13 @@ jobs:
           grep -qF "llama.cpp chat -> BPE e2e: PASS (309 checks, 0 failures)" build/smoke.log || \
             { echo "::error::upstream chat template -> BPE tokenizer e2e did not pass on target"; exit 1; }
           check "AI OS chat->BPE: upstream llama-chat.cpp + tokenizer PASS (2 cases)"
+          grep -qF "P22 futex: raw wait/wake PASS" build/smoke.log || \
+            { echo "::error::P22 futex wait/wake did not run on target"; exit 1; }
+          grep -qF "AI OS threads+futex: PASS (3 threads, 3000 increments, cond wait + join)" build/smoke.log || \
+            { echo "::error::P22 real threads + futex probe did not pass on target"; exit 1; }
+          check "AI OS threads+futex: PASS (3 threads, 3000 increments, cond wait + join)"
+          check "proc: thread tid="
+          check "texit("
           check "chat bpe case1: encode 161 tokens, decode 182 chars"
           check "llama.cpp upstream chat: PASS (226 checks, 0 failures)"
           grep -qF "llama.cpp upstream chat: PASS (226 checks, 0 failures)" build/smoke.log || \

@@ -145,6 +145,7 @@ build "$OUT/gguf_infer.elf" gcc -std=gnu11 -D_GNU_SOURCE -DGGML_CPU_GENERIC -DAI
     "$ROOT/user/demand_probe.c" \
     "$ROOT/user/gguf_loader.c" "$ROOT/user/llama_generic.c" \
     "$ROOT/user/bpe_tokenizer.c" \
+    "$ROOT/user/thread_probe.c" \
     "$ROOT/user/quant_llama.c"
 
 echo "==> verify ELF64 / x86-64 / ET_EXEC / load base / entry / symbols"

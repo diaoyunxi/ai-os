@@ -4,10 +4,10 @@
  *  OPEN/CLOSE/READ/LSEEK/FSTAT : fd 表 + fs_pread（FAT/ext 按偏移读，NTFS 回退）
  *  MMAP/MUNMAP                 : 真映射——分配物理页、读入文件、vm_map 到进程空间
  *  CLOCK                       : PIT 100Hz 派生的单调纳秒
- *  THREAD                      : 单核协作式降级（同步执行，见下方说明）
+ *  THREAD                      : 在当前进程内创建真线程（proc_thread_create）
  *  XCR0                        : 报告 OS 已启用的 SIMD 状态位
  *
- * 设计取舍：fd 表按 pid 归属，跨进程 fd 直接拒绝；所有用户缓冲区先经
+ * 设计取舍：fd 表按线程组（tgid）归属，跨进程 fd 直接拒绝；所有用户缓冲区先经
  * vm_check_user 校验，内核绝不信任 ring3 传来的指针。
  * ========================================================================== */
 #include <stdint.h>
@@ -48,8 +48,10 @@ static uint32_t slen(const char *s)
 static void scopy(char *d, const char *s, uint32_t cap)
 { uint32_t n = 0; for (; s[n] && n + 1 < cap; ++n) d[n] = s[n]; d[n] = 0; }
 
-static int cur_pid(void)
-{ struct proc *p = proc_current(); return p ? p->pid : 0; }
+/* P22：fd / VMA 属于整个线程组，而不是某个调度实体。线程的 tgid 指向
+   主线程 pid，主线程自己的 tgid 为 0。 */
+static int cur_owner(void)
+{ struct proc *p = proc_current(); return proc_thread_group_of(p); }
 
 static struct ufd *fd_get(int fd, int pid)
 {
@@ -96,14 +98,14 @@ int usercall_open(const char *path, int flags, int mode)
     for (int i = 0; i < UFD_MAX; ++i) if (!g_fds[i].used) { slot = i; break; }
     if (slot < 0) return -1;
     struct ufd *f = &g_fds[slot];
-    f->used = 1; f->pid = cur_pid(); f->off = 0; f->size = size;
+    f->used = 1; f->pid = cur_owner(); f->off = 0; f->size = size;
     scopy(f->path, path, AI_FS_PATH);
     return slot;
 }
 
 int usercall_close(int fd)
 {
-    struct ufd *f = fd_get(fd, cur_pid());
+    struct ufd *f = fd_get(fd, cur_owner());
     if (!f) return -1;
     f->used = 0;
     return 0;
@@ -111,7 +113,7 @@ int usercall_close(int fd)
 
 int64_t usercall_read(int fd, void *buf, uint64_t len)
 {
-    struct ufd *f = fd_get(fd, cur_pid());
+    struct ufd *f = fd_get(fd, cur_owner());
     if (!f || !buf || proc_check_user_range(buf, len)) return -1;
     if (f->off >= f->size || len == 0) return 0;
     uint64_t want = f->size - f->off < len ? f->size - f->off : len;
@@ -124,7 +126,7 @@ int64_t usercall_read(int fd, void *buf, uint64_t len)
 
 int64_t usercall_lseek(int fd, int64_t off, int whence)
 {
-    struct ufd *f = fd_get(fd, cur_pid());
+    struct ufd *f = fd_get(fd, cur_owner());
     if (!f) return -1;
     int64_t base = whence == 0 ? 0 : (whence == 1 ? (int64_t)f->off : (int64_t)f->size);
     int64_t pos = base + off;
@@ -135,7 +137,7 @@ int64_t usercall_lseek(int fd, int64_t off, int whence)
 
 int usercall_fstat(int fd, struct ai_user_stat *out)
 {
-    struct ufd *f = fd_get(fd, cur_pid());
+    struct ufd *f = fd_get(fd, cur_owner());
     if (!f || !out || proc_check_user_range(out, sizeof(*out))) return -1;
     out->size = f->size;
     out->mode = 0;
@@ -164,7 +166,7 @@ uint64_t usercall_clock_ns(void)
    实际物理占用只随访问过的页增长。 */
 uint64_t usercall_mmap(int fd, uint64_t off, uint64_t len, int prot)
 {
-    struct ufd *f = fd_get(fd, cur_pid());
+    struct ufd *f = fd_get(fd, cur_owner());
     struct proc *p = proc_current();
     if (!f || !p || !p->vm || !len || len > MMAP_MAX_LEN) return (uint64_t)-1;
     if (off + len > f->size) return (uint64_t)-1;
@@ -178,7 +180,7 @@ uint64_t usercall_mmap(int fd, uint64_t off, uint64_t len, int prot)
     g_map_next = va + pages * VM_PAGE;
 
     struct umap *m = &g_maps[slot];
-    m->used = 1; m->pid = p->pid;
+    m->used = 1; m->pid = cur_owner();
     m->addr = va; m->len = pages * VM_PAGE;
     m->file_off = off; m->file_size = f->size;
     m->flags = VM_U | (prot & AI_PROT_WRITE ? VM_W : 0)
@@ -215,7 +217,7 @@ int usercall_page_fault(uint64_t addr)
     uint64_t va = addr & ~(uint64_t)(VM_PAGE - 1);
     for (int i = 0; i < UMAP_MAX; ++i) {
         struct umap *m = &g_maps[i];
-        if (!m->used || m->pid != p->pid) continue;
+        if (!m->used || m->pid != cur_owner()) continue;
         if (va < m->addr || va >= m->addr + m->len) continue;
         uint32_t fl = 0;
         if (vm_lookup(p->vm, va, (uint64_t *)0, &fl) == 0 && (fl & VM_U))
@@ -281,7 +283,7 @@ int usercall_munmap(uint64_t addr, uint64_t len)
     if (!p || !p->vm) return -1;
     for (int i = 0; i < UMAP_MAX; ++i) {
         struct umap *m = &g_maps[i];
-        if (!m->used || m->pid != cur_pid() || m->addr != addr) continue;
+        if (!m->used || m->pid != cur_owner() || m->addr != addr) continue;
         if (len && len != m->len) return -1;
         unmap_resident(p, m);
         m->used = 0;
@@ -290,12 +292,9 @@ int usercall_munmap(uint64_t addr, uint64_t len)
     return -1;
 }
 
-/* 单核协作式降级：无 SMP、无线程、无 futex。std::thread 的 pthread_create
-   桩会走这里同步执行函数体，语义等价于 n_threads=1 的直接调用。 */
+/* P22：真线程。fn 是用户态 trampoline 地址，arg 是它的参数；内核在同一
+   vm_space 内创建独立的调度实体（共享堆/fd/VMA，私有栈与中断帧）。 */
 uint64_t usercall_thread(uint64_t fn, uint64_t arg)
 {
-    if (!fn) return (uint64_t)-1;
-    if (proc_check_user_range((const void *)(uintptr_t)fn, 1)) return (uint64_t)-1;
-    typedef uint64_t (*fn_t)(uint64_t);
-    return ((fn_t)(uintptr_t)fn)(arg);
+    return (uint64_t)(int64_t)proc_thread_create(fn, arg);
 }
