@@ -20,6 +20,7 @@ int ai_upstream_graph_run(const char *path, char *report, size_t cap);
 int ai_llama_hparams_run(char *report, size_t cap);
 int ai_llama_arch_run(char *report, size_t cap);
 int ai_llama_chat_run(char *report, size_t cap);
+int ai_chat_bpe_e2e_run(char *report, size_t cap);
 int main(void)
 {
     static char report[8192];
@@ -133,6 +134,13 @@ int main(void)
         int bt = ai_bpe_run(bpaths[i], report, sizeof(report));
         printf("%s", report);
         if (bt == 0) break;
+    }
+    /* P21：上游 chat template -> BPE tokenizer 端到端（须在 ai_bpe_run 之后） */
+    {
+        static char e2erep[8192];
+        int er = ai_chat_bpe_e2e_run(e2erep, sizeof(e2erep));
+        printf("%s", e2erep);
+        (void)er;
     }
     /* P11：通用 GGUF 加载器 + 元数据驱动双规格 Llama 推理 */
     static const char *ga[] = { "1:/TINY_LLA.GGUF", "0:/TINY_LLA.GGUF", 0 };

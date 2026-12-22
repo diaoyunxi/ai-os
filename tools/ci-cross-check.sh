@@ -105,6 +105,12 @@ g++ "${CXXFLAGS[@]}" "${TARGET_FLAGS[@]}" "${INC[@]}" -fexceptions \
     -DAI_CHAT_TARGET -include type_traits \
     -c "$ROOT/user/llama_chat_test.cpp" -o "$TMP/llama_chat_test.o"
 
+# P21：上游 chatml 模板 -> BPE tokenizer 端到端探针（实机全链路）
+g++ "${CXXFLAGS[@]}" "${TARGET_FLAGS[@]}" "${INC[@]}" -fexceptions \
+    -D_GNU_SOURCE -DAI_GGML_BASE_PRESENT -DAI_MINI_STD_NO_THROW \
+    -include type_traits \
+    -c "$ROOT/user/chat_bpe_e2e.cpp" -o "$TMP/chat_bpe_e2e.o"
+
 echo "==> compile mini_std.elf (C++17 mini-std, no libstdc++)"
 g++ "${CXXFLAGS[@]}" "${TARGET_FLAGS[@]}" "${INC[@]}" \
     "$ROOT/user/mini_std.cpp" "$ROOT/toolchain/sysroot/src/cxxabi.cpp" \
@@ -120,7 +126,7 @@ build "$OUT/gguf_infer.elf" gcc -std=gnu11 -D_GNU_SOURCE -DGGML_CPU_GENERIC -DAI
     "$TMP/llama_hparams.o" "$TMP/llama_hparams_test.o" \
     "$TMP/llama-arch_cpp.o" "$TMP/llama_arch_compat_cpp.o" \
     "$TMP/llama_arch_test_cpp.o" \
-    "$TMP/llama_chat.o" "$TMP/llama_chat_test.o" \
+    "$TMP/llama_chat.o" "$TMP/llama_chat_test.o" "$TMP/chat_bpe_e2e.o" \
     "$ROOT/user/gguf_upstream_test.c" "$ROOT/user/upstream_graph_test.c" \
     "$ROOT/third_party/ggml/src/ggml.c" \
     "$ROOT/third_party/ggml/src/ggml-alloc.c" \

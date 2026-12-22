@@ -342,6 +342,26 @@ test-mini-map:
 
 # P20：上游 llama.cpp llama-chat.cpp（未修改）chat template 层
 # 宿主用 libstdc++ 编译同一份上游源码产出 golden，目标侧用 mini-std 比对。
+# P21：上游 chatml 模板 -> P12 BPE tokenizer 端到端（宿主只跑渲染）
+test-chat-bpe-e2e:
+	$(PYTHON) tools/make_chat_bpe_ref.py
+	@LLINC="-I third_party/llama.cpp/include -I third_party/llama.cpp/src $(UPSTREAM_INC)"; \
+	CXXF="-std=c++17 -fexceptions -fno-rtti -nostdinc++ -I toolchain/sysroot/include/cxx \
+		-O2 -DAI_MINI_STD_NO_THROW -D_GNU_SOURCE -DAI_P21_HOST"; \
+	g++ $$CXXF $$LLINC -I include -I user \
+		-c third_party/llama.cpp/src/llama-chat.cpp -o $(BUILD)/chat_bpe_chat.o && \
+	g++ $$CXXF $$LLINC -I include -I user -include type_traits \
+		-c user/chat_bpe_e2e.cpp -o $(BUILD)/chat_bpe_e2e.o && \
+	g++ $$CXXF $$LLINC -I include -I user \
+		-c tools/test_chat_bpe_host.cpp -o $(BUILD)/chat_bpe_host_main.o && \
+	g++ $$CXXF -I toolchain/sysroot/include -c toolchain/sysroot/src/cxxabi.cpp \
+		-o $(BUILD)/chat_bpe_cxxabi.o && \
+	g++ $(BUILD)/chat_bpe_chat.o $(BUILD)/chat_bpe_e2e.o \
+		$(BUILD)/chat_bpe_host_main.o $(BUILD)/chat_bpe_cxxabi.o \
+		-o $(BUILD)/test_chat_bpe_e2e
+	$(BUILD)/test_chat_bpe_e2e
+	$(GIT) diff --exit-code -- user/chat_bpe_ref.h
+
 test-llama-chat:
 	@LLINC="-I third_party/llama.cpp/include -I third_party/llama.cpp/src $(UPSTREAM_INC)"; \
 	g++ -O2 -std=c++17 -fexceptions $$LLINC -I include -I user \

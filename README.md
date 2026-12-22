@@ -631,6 +631,19 @@ AI OS 侧用 mini-std 编译同一份源码，逐项比对 112 个条目（55 �
 本地用 mini-std 编译同一份上游源码复现出完全相同的 11 项差异再逐一修掉，
 不是靠改断言放水。
 
+**P21：上游 chat template → 通用 BPE tokenizer 端到端**。把 P20 搬进来的
+**未修改上游** `llama-chat.cpp` 与 P12 的 GGUF 元数据驱动 BPE 真正串起来：
+`llm_chat_apply_template(CHATML)` 渲染 4 轮对话（add_ass 两开关）→
+`ai_bpe_encode`（词表/合并规则来自 BPE_TOK.GGUF）→ `ai_bpe_decode` 还原。
+这是首次「上游上层代码 + 上游加载器 + 通用 tokenizer + 真实 GGUF 文件」
+在 ring3 同一进程内闭环，而不是各跑各的。
+
+`tools/make_chat_bpe_ref.py` 用纯 Python 独立重实现 chatml 渲染，并复用
+P12 的 Python BPE 规则（含 C 侧 `token_id()` 未登录回落到 unk 的语义）
+生成 2 组期望渲染串 / token 序列 / 解码串；C 侧逐项比对，实机升为 4 条
+CI 硬断言（**309 检查**）。宿主回归只跑渲染段，编码/解码留给实机在
+`ai_bpe_run` 加载词表后跑全链路——不伪造桩结果。
+
 **仍未完成**：`llama.cpp` 上层（模型加载与 `llama-cli` 全链路）、可选 CPU repack 后端与 SIMD 变体；主流架构（Llama/Qwen 等）的
 完整算子族与更多量化类型（当前 Q4_0 与 Q6_K/Q8_K 点积路径）、共享页缓存
 与写回（mmap 现为私有只读按需分页）、完整正则预分词器（当前为 GPT-2
