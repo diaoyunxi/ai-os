@@ -15,6 +15,7 @@ int ai_bpe_run(const char *path, char *report, size_t cap);
 int ai_quant_llama_run(const char *path, char *report, size_t cap);
 int ai_ggml_base_run(char *report, size_t cap);
 int ai_ggml_cpu_graph_run(char *report, size_t cap);
+int ai_ggml_cpu_threadpool_run(char *report, size_t cap);
 int ai_gguf_upstream_run(const char *path, char *report, size_t cap);
 int ai_upstream_graph_run(const char *path, char *report, size_t cap);
 int ai_llama_hparams_run(char *report, size_t cap);
@@ -83,6 +84,11 @@ int main(void)
     int cprc = ai_ggml_cpu_graph_run(cpurep, sizeof(cpurep));
     printf("%s", cpurep);
     if (cprc) printf("AI OS ggml-cpu graph: FAIL (%d)\n", cprc);
+    /* P24：上游 ggml-cpu 的真 threadpool（3 线程）执行同一张计算图 */
+    static char mtrep[4096];
+    int mtrc = ai_ggml_cpu_threadpool_run(mtrep, sizeof(mtrep));
+    printf("%s", mtrep);
+    if (mtrc) printf("AI OS ggml-cpu threadpool: FAIL (%d)\n", mtrc);
     /* P3：ggml 风格标量算子自测（同一份源码在宿主与 ring3 都跑） */
     static char oprep[2048];
     int nops = ai_ggml_scalar_selftest(oprep, sizeof(oprep));

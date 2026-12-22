@@ -106,3 +106,100 @@ int ai_ggml_cpu_graph_run(char *report, size_t cap)
 #undef CHECK
     return fails ? -2 : 0;
 }
+
+/* ==========================================================================
+ * P24：上游 ggml-cpu 的**真 threadpool** 执行同一张计算图
+ *
+ * P22 起 sysroot 的 pthread_create / mutex / cond / join 都是真语义（内核
+ * futex 等待队列），因此这里不再走 n_threads=1 的同步分支，而是显式
+ * ggml_threadpool_new(3) -> ggml_graph_plan(gf, 3, tp) -> ggml_graph_compute
+ * -> ggml_threadpool_free，完整跑上游的 kickoff / barrier / cond 唤醒 /
+ * join 收尾。poll=0 关闭混合轮询，单核抢占调度下直接睡在 cond 上。
+ * 24 个输出仍与同一份独立 Python double 参考逐值比对。
+ * ========================================================================== */
+#define AI_MT_THREADS 3
+int ai_ggml_cpu_threadpool_run(char *report, size_t cap)
+{
+    int checks = 0, fails = 0;
+    char *p = report; size_t left = cap;
+    char **rp = &p; size_t *cp = &left;
+    if (report && cap) report[0] = 0;
+#define CHECK(c, msg) do { ++checks; if (!(c)) { ++fails; REPORT("cpu mt FAIL: %s\n", msg); } } while (0)
+
+    struct ggml_init_params ip = { 1024 * 1024, NULL, false };
+    struct ggml_context *ctx = ggml_init(ip);
+    if (!ctx) { REPORT("cpu mt: ggml_init failed\n"); return -1; }
+
+    struct ggml_tensor *x = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, AI_CPU_N, AI_CPU_M);
+    struct ggml_tensor *w = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, AI_CPU_N, AI_CPU_N);
+    struct ggml_tensor *bias = ggml_new_tensor_1d(ctx, GGML_TYPE_F32, AI_CPU_N);
+    CHECK(x && w && bias, "tensor allocation");
+    for (int j = 0; j < AI_CPU_M; ++j)
+        for (int i = 0; i < AI_CPU_N; ++i)
+            ggml_set_f32_nd(x, i, j, 0, 0, (float)ai_cpu_ref_x[j * AI_CPU_N + i]);
+    for (int r = 0; r < AI_CPU_N; ++r)
+        for (int k = 0; k < AI_CPU_N; ++k)
+            ggml_set_f32_nd(w, k, r, 0, 0, (float)ai_cpu_ref_w[r * AI_CPU_N + k]);
+    for (int i = 0; i < AI_CPU_N; ++i)
+        ggml_set_f32_1d(bias, i, (float)ai_cpu_ref_bias[i]);
+
+    struct ggml_tensor *a = ggml_mul_mat(ctx, w, x);
+    struct ggml_tensor *b = ggml_add(ctx, a, bias);
+    struct ggml_tensor *c = ggml_silu(ctx, b);
+    struct ggml_tensor *d = ggml_soft_max(ctx, c);
+    struct ggml_tensor *e = ggml_scale(ctx, d, (float)AI_CPU_SCALE);
+    struct ggml_tensor *f = ggml_rms_norm(ctx, e, (float)AI_CPU_EPS);
+    struct ggml_tensor *out = ggml_add(ctx, f, c);
+
+    struct ggml_cgraph *gf = ggml_new_graph(ctx);
+    ggml_build_forward_expand(gf, out);
+    CHECK(ggml_graph_n_nodes(gf) == AI_CPU_NODES, "cgraph node count");
+
+    struct ggml_threadpool_params tpp;
+    ggml_threadpool_params_init(&tpp, AI_MT_THREADS);
+    tpp.poll = 0;
+    struct ggml_threadpool *tp = ggml_threadpool_new(&tpp);
+    CHECK(tp != NULL, "ggml_threadpool_new created a real pool");
+    if (!tp) { ggml_free(ctx); return -2; }
+
+    struct ggml_cplan plan = ggml_graph_plan(gf, AI_MT_THREADS, tp);
+    CHECK(plan.n_threads == AI_MT_THREADS, "cplan uses the 3-thread pool");
+    CHECK(plan.threadpool == tp, "cplan carries the explicit threadpool");
+    if (plan.work_size) {
+        plan.work_data = (uint8_t *)malloc(plan.work_size);
+        CHECK(plan.work_data != NULL, "cplan work buffer");
+        if (plan.work_data) memset(plan.work_data, 0, plan.work_size);
+    }
+    enum ggml_status st = ggml_graph_compute(gf, &plan);
+    CHECK(st == GGML_STATUS_SUCCESS, "ggml_graph_compute with threadpool status");
+    REPORT("cpu mt: compute status=%d n_threads=%d work_size=%zu\n",
+           (int)st, plan.n_threads, plan.work_size);
+
+    int matched = 0;
+    double maxerr = 0.0;
+    for (int j = 0; j < AI_CPU_M; ++j) {
+        for (int i = 0; i < AI_CPU_N; ++i) {
+            float got = ggml_get_f32_nd(out, i, j, 0, 0);
+            double want = ai_cpu_ref_out[j * AI_CPU_N + i];
+            double err = (double)got - want;
+            if (err < 0) err = -err;
+            if (err > maxerr) maxerr = err;
+            if (err <= 2e-5 + 1e-5 * (want < 0 ? -want : want)) ++matched;
+        }
+    }
+    CHECK(matched == AI_CPU_N * AI_CPU_M, "all 24 outputs vs independent Python double ref");
+    REPORT("cpu mt values vs independent Python ref: %s (%d/%d, max_err=%.7f)\n",
+           matched == AI_CPU_N * AI_CPU_M ? "PASS" : "FAIL",
+           matched, AI_CPU_N * AI_CPU_M, maxerr);
+
+    ggml_threadpool_free(tp);
+    free(plan.work_data);
+    ggml_free(ctx);
+    REPORT("ggml upstream threadpool: %s (%d checks, %d failures)\n",
+           fails ? "FAIL" : "PASS", checks, fails);
+    REPORT("AI OS ggml-cpu threadpool: %s (%d threads, %d nodes, %d values)\n",
+           fails ? "FAIL" : "PASS", AI_MT_THREADS,
+           ggml_graph_n_nodes(gf), AI_CPU_N * AI_CPU_M);
+#undef CHECK
+    return fails ? -2 : 0;
+}

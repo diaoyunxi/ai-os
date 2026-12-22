@@ -250,6 +250,7 @@ jobs:
             echo "::notice::p21 lines: $(grep -aE 'chat bpe|chat->BPE|llama.cpp chat ->' build/serial.log build/debugcon.log | tail -40 | tr '\n' '|')"
            echo "::notice::p22 lines: $(grep -aE 'P22 |threads\+futex|proc: thread|texit\(' build/serial.log build/debugcon.log | tail -60 | tr '\n' '|')"
            echo "::notice::p23 lines: $(grep -aE 'P23 |page cache|writeback|shared write fault' build/serial.log build/debugcon.log | tail -60 | tr '\n' '|')"
+           echo "::notice::p24 lines: $(grep -aE 'cpu mt|threadpool|ggml upstream threadpool|texit\(' build/serial.log build/debugcon.log | tail -60 | tr '\n' '|')"
             echo "::notice::quant lines: $(grep -aE 'quant:|quant logits|AI OS quant token|GGUF_INF|autorun:' build/serial.log | head -60 | tr '\n' '|')"
             if (( QRC != 124 )); then
               echo "::warning::QEMU exited with rc=$QRC before timeout (no-reboot or firmware exit)"
@@ -348,6 +349,10 @@ jobs:
           check "usercall: page cache hit"
           check "usercall: shared write fault"
           check "usercall: writeback"
+          grep -qF "AI OS ggml-cpu threadpool: PASS" build/smoke.log || \
+            { echo "::error::P24 upstream ggml-cpu threadpool did not pass on target"; exit 1; }
+          check "AI OS ggml-cpu threadpool: PASS (3 threads, 7 nodes, 24 values)"
+          check "cpu mt: compute status=0 n_threads=3"
           check "chat bpe case1: encode 161 tokens, decode 182 chars"
           check "llama.cpp upstream chat: PASS (226 checks, 0 failures)"
           grep -qF "llama.cpp upstream chat: PASS (226 checks, 0 failures)" build/smoke.log || \

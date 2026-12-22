@@ -286,6 +286,13 @@ int proc_thread_create(uint64_t fn, uint64_t arg)
     vm_activate(parent->vm->cr3);
 #endif
     build_frame(p, fn);
+    /* iretq 直接落到 C 函数入口，没有 call 压返回地址：SysV ABI 要求
+       函数入口 rsp%16==8（[rsp] 即返回地址）。build_frame 给的
+       ustack_top-16 是 0 对齐，会让函数 prologue 里 gcc 的 movdqa/movaps
+       栈拷贝错位 8 字节 -> ring3 #GP(13)，三个 worker 一进 printf 就被杀
+       （实机 exit(141)=128+#GP）。这里改用 ustack_top-8，该槽已由上面的
+       top[1]=0 填好返回地址（trampoline 不会返回，正常走 TEXIT）。 */
+    p->saved.rsp = p->ustack_top - 8;
     p->saved.rdi = arg;
     p->frame = frame_slot(p);
     p->quantum = PROC_QUANTUM;

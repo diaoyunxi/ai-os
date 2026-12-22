@@ -140,6 +140,9 @@ int main(void)
     }
     CHECK(thr->saved.rip == 0x400000 && thr->saved.rdi == 0x1111,
           "initial thread frame carries entry and argument");
+    CHECK(thr->saved.rsp == thr->ustack_top - 8 &&
+          (thr->saved.rsp & 15u) == 8,
+          "thread entry rsp keeps SysV 16-byte alignment (no ring3 #GP)");
 
     /* ---- P23：ELF 映像静态区按进程归属放行 ---- */
     CHECK(leader->brk_start > VM_USER_MIN &&

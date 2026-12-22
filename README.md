@@ -673,11 +673,22 @@ CI 硬断言（**309 检查**）。宿主回归只跑渲染段，编码/解码�
 `make test-pagecache` 编译真实 `usercall.c` + 全部 FS 驱动 + 回环镜像，跑 **35 项**：缓存登记/命中、跨 pid 共享同一物理页、首次写 #PF 标脏、`msync`/`flush` 写回后镜像字节确实改变、`munmap` 后缓存页存活、私有路径不受影响。实机探针 `user/pagecache_probe.c` 由 `ci-cross-check.sh` 编进 `gguf_infer.elf`：对模型卷的 `P23.BIN`（4 KiB）做 `mmap(MAP_SHARED)` → 写 `p[64]=0xa5` → `msync` → 独立 fd 读回校验 → 第二次映射命中同一缓存页，开机打印
 `AI OS page cache: PASS (shared mmap + write #PF + msync writeback + cache hit)`，CI 升为硬断言（含 `usercall: page cache hit` / `shared write fault` / `writeback` 三行内核标记）。
 
+**P24：上游 ggml-cpu 真 threadpool**。P15 只敢让 `ggml_graph_plan(gf, 1, NULL)` 走单线程同步分支；P22 的 sysroot `pthread_create/mutex/cond/join` 变成真语义后，上游 `ggml-cpu.c` 的 `ggml_mutex_*`/`ggml_cond_*`/`ggml_thread_create/join` 宏正好全部落到我们的实现上。本阶段显式
+`ggml_threadpool_new(3)` → `ggml_graph_plan(gf, 3, tp)` → `ggml_graph_compute` → `ggml_threadpool_free`，
+完整跑通上游的 kickoff、原子 barrier、cond 唤醒与 join 收尾；`poll=0` 关掉混合轮询，单核抢占调度下 worker 直接睡在条件变量上。同一张 7 节点计算图的 24 个输出仍与独立 Python double 参考逐值一致（`max_err=1e-7`，`work_size` 由 88 增至 264）。
+
+**实机根因修复**：P22 的真线程此前一直没真正跑起来——`proc_thread_create` 用 `build_frame` 给的 `rsp=ustack_top-16` 是 16 对齐，但 iretq 直接落到 C 函数入口、没有 `call` 压返回地址，SysV ABI 要求函数入口 `rsp%16==8`。错位 8 字节让 `printf`→`vsnprintf` 里的 `movdqa` 栈拷贝触发 ring3 `#GP(13)`（进程 `exit(141)=128+#GP`），三个 worker 一进打印就被杀；主线程此前因用户指针校验误判而快速返回，掩盖了这一点，校验修好后主线程真的阻塞在裸 futex 上却永远等不到唤醒者，开机挂死。现在线程入口用 `ustack_top-8`（该槽已填 0 作返回地址），并补了内核回归断言。顺带修掉 CI 从 P21 起遗留的 `309 → 311 checks` 断言漂移，冒烟才会跑到 P22/P23 的新硬断言。
+
+**口径**：仍是**单核抢占式并发**，`n_threads=3` 指同一物理核上的 3 个调度实体，不是多核 SMP；`std::thread::hardware_concurrency()` 仍为 1。
+
+`make test-ggml-cpu` 增加 threadpool 路径（8 项检查 + 24 值比对），`make test-thread` 扩到 31 项（含入口栈对齐断言）。实机由 `ci-cross-check.sh` 编进 `gguf_infer.elf`，开机打印
+`AI OS ggml-cpu threadpool: PASS (3 threads, 7 nodes, 24 values)`，CI 升为硬断言。
+
 **仍未完成**：`llama.cpp` 上层（模型加载与 `llama-cli` 全链路）、可选 CPU repack 后端与 SIMD 变体；主流架构（Llama/Qwen 等）的
 完整算子族与更多量化类型（当前 Q4_0 与 Q6_K/Q8_K 点积路径）、页缓存的
 LRU 淘汰/回收与 writable 文件扩容（P23 已实现共享页缓存与写回）、
 完整正则预分词器（当前为 GPT-2 类别简化版）、meta 后端、
-多核 SMP（P22 已实现单核真线程/futex）、完整 libstdc++ 与异常。
+多核 SMP（P22 已实现单核真线程/futex，P24 已让上游 ggml-cpu 真 threadpool 跑通）、完整 libstdc++ 与异常。
 
 ## AI Shell（仿 zsh 的 aish）
 
