@@ -20,7 +20,7 @@ def cstr(s):
         elif b == 0x0d: out.append('\\r')
         elif b == 0x09: out.append('\\t')
         elif 32 <= b < 127: out.append(chr(b))
-        else: out.append('\\x%02x' % b)
+        else: out.append('\\%03o' % b)   # 八进制不会被后续 hex 字符吞并
     out.append('"')
     return ''.join(out)
 

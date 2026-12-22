@@ -9,13 +9,27 @@ namespace std {
 template <class K, class V, class C = void*> class map {
     vector<pair<K,V>> d_;
 public:
+    /* std::map 是有序关联容器：迭代顺序按 key 升序。此前按插入顺序
+       遍历，导致 P20 的 llama_chat_builtin_templates 与宿主 libstdc++
+       顺序不一致。vector-backed 实现改为插入时保序。 */
+    void insert_sorted(const pair<K,V> &p) {
+        size_t i = 0;
+        while (i < d_.size() && d_[i].first < p.first) ++i;  /* 首个 >= p.first */
+        if (i < d_.size() && !(p.first < d_[i].first)) {
+            d_[i].second = p.second;   /* 等价 key：覆盖，不重复插入 */
+            return;
+        }
+        d_.insert(d_.begin() + i, &p, &p + 1);
+    }
     map() = default;
-    map(initializer_list<pair<K,V>> il) { for (auto &x : il) d_.push_back(x); }
+    map(initializer_list<pair<K,V>> il) { for (auto &x : il) insert_sorted(x); }
     size_t size() const { return d_.size(); }
     bool empty() const { return d_.empty(); }
     void clear(){ d_.clear(); }
     V &operator[](const K &k){ for(auto &x:d_)if(x.first==k)return x.second;
-        d_.push_back(pair<K,V>(k,V())); return d_.back().second; }
+        insert_sorted(pair<K,V>(k,V()));
+        for(auto &x:d_)if(x.first==k)return x.second;
+        return d_[0].second; }
     /* 必须返回 end() 哨兵而不是 nullptr：上游 llama-arch.cpp 的
        llm_arch_name 用 `auto it = M.find(k); if (it == M.end()) ...` 判定，
        返回 nullptr 会被当成「命中」并解引用 it->second -> 实机 #PF(0x8)。
@@ -23,7 +37,9 @@ public:
     auto find(const K &k) -> pair<K,V>* { for(auto &x:d_)if(x.first==k)return &x; return d_.end(); }
     auto find(const K &k) const -> const pair<K,V>* { for(auto &x:d_)if(x.first==k)return &x; return d_.end(); }
     template<class... A> auto emplace(const K &k, A&&... a) { V v(static_cast<A&&>(a)...);
-        d_.push_back(pair<K,V>(k,v)); struct R { pair<K,V>* p; bool ok; } r{&d_.back(),true}; return r; }
+        insert_sorted(pair<K,V>(k,v));
+        pair<K,V> *pos = nullptr; for(auto &x:d_)if(x.first==k){pos=&x;break;}
+        struct R { pair<K,V>* p; bool ok; } r{pos,true}; return r; }
     /* 上游 llama-arch.cpp 用 .at() 查 4 张静态表；llama-chat.cpp 的
        llm_chat_detect_template 反过来依赖 .at() 未命中时抛
        std::out_of_range 才能进入启发式模板检测。异常可用时按标准语义抛；
