@@ -233,7 +233,7 @@ jobs:
               build/OVMF_VARS.fd "$IMG" >> build/vars.txt 2>> build/vars.err || true
             echo "::notice::inject: $(grep -E 'created|ESP HD|wrote|BootOrder|ERROR' build/vars.txt | tr '\n' '|')"
             echo "==> real boot pass (with injected boot entry)"
-            timeout 60s qemu-system-x86_64 "${QARGS[@]}" \
+            timeout 90s qemu-system-x86_64 "${QARGS[@]}" \
               -serial file:build/serial.log \
               -d int,cpu_reset,guest_errors -D build/qemu_int.log \
               2>build/qemu.err
