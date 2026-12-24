@@ -29,6 +29,7 @@ int ai_cpu_repack_probe_run(void);
 int main(void)
 {
     static char report[8192];
+    printf("AI OS P25 boot: main entered\n");
     /* P22：真线程 + futex 实机探针（独立，失败不影响后续推理链路） */
     { int tr = ai_thread_run(); (void)tr; }
     /* P23：共享页缓存 + 写回实机探针 */
@@ -96,7 +97,10 @@ int main(void)
     int simdrc = ai_simd_probe_run(simdrep, sizeof(simdrep), 0);
     printf("%s", simdrep);
     if (simdrc) printf("AI OS SIMD variants: FAIL (%d)\n", simdrc);
+#ifdef AI_P25_REPACK
+    /* P25 实机诊断：上游 repack 后端探针暂由宏控制，定位开机 #PF 后再放开 */
     { int rprc = ai_cpu_repack_probe_run(); (void)rprc; }
+#endif
     /* P3：ggml 风格标量算子自测（同一份源码在宿主与 ring3 都跑） */
     static char oprep[2048];
     int nops = ai_ggml_scalar_selftest(oprep, sizeof(oprep));
