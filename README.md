@@ -753,9 +753,34 @@ CI 升为硬断言。
 `llama-context.cpp` 卡 `llama-cparams.h`——都已不再是标准库缺口，而是尚未 vendored 的
 本地头与 `<regex>` 正则引擎。**上游四层源码仍未编进开机镜像**，未改变 P26 的边界。
 
-**仍未完成**：`llama.cpp` 上游四层源码本体（`llama-model.cpp` / `llama-context.cpp` /
-`llama-graph.cpp` / `llama-sampler.cpp`）与 `tools/cli` 交互式 CLI 的目标 ABI 接入
-（P26 已实现职责对齐的 `llama-cli` 全链路配套实现）；上游 mini-std 的 `<regex>` 正则引擎与 30+ 个未 vendored 本地头（P27 已补 string_view/random/iterator tag 并实测缺口收敛）；上游 SIMD 变体单元的完整编译期接入
+**P28：`<regex>` 子集 + 上游 sampler 链语法编译打通**。
+P27 实测把 `llama-sampler.cpp` 的缺口收敛到 `<regex>`，本阶段补上并继续 vendored：
+
+| 项 | 内容 |
+|---|---|
+| mini-std `<regex>` | ECMAScript **子集真实现**（非桩）：字面量/`.`/`^$` 锚/`[...]` 与范围/`\d\w\s` 等转义/捕获组/非捕获组/`\|`/`* + ? {m,n}` 贪心回溯，`smatch::size/position/length` |
+| 交叉验证 | `make test-mini-regex` 用完整 libstdc++ `std::regex` 出 golden，25 组 pattern×input 的匹配与否、group0 位置长度、各捕获组逐项对齐，**0 失败** |
+| vendored 上游原文 | `llama-sampler.h` / `llama-vocab.h` / `llama-grammar.h` / `ggml-cpp.h`，以及 **未修改一行的** `llama-sampler.cpp`（151447 字节） |
+| mini-std 配套补齐 | `unique_ptr<T,Deleter>`（ggml-cpp.h 智能指针）、`<ctime>` 转发、`std::strlen/abs`、`iota` 修正、`std::distance`、`reverse_iterator`、`vector(first,last)` / `rbegin/rend` / `operator==`、真正的 `unordered_multimap`（同键聚集 + `equal_range`，原先错误地继承 `unordered_map`） |
+
+**关键收敛实测**：`make test-upstream-sampler-syntax` 让上游 `llama-sampler.cpp` 在
+`-nostdinc++ -fno-rtti -fexceptions`（与 P20 的 `llama-chat.cpp` 同口径）下
+`-fsyntax-only` **零错误**，源码未改一行。P27 的「`<regex>` 缺口」已清掉，
+`llama-graph/context/model` 仍卡在 30+ 个未 vendored 本地头（见下）。
+
+`user/mini_std_p28.cpp` 把 8 组 golden 期望值写死、链进 `gguf_infer.elf` 开机自检：
+`mini std P28 regex target ABI: PASS (8 checks, 0 failures)`，CI 升为硬断言。
+
+**如实边界**：`<regex>` 只实现已验证子集，**不支持**后向引用、环视、命名组、Unicode 属性、
+icase/multiline flag；上游 `llama-sampler.cpp` 本阶段**只做语法编译验证，未链接进开机镜像、
+未接运行时**——它的 vocab/grammar/mmap/logging 依赖与异常路径（cxxabi 的 `__cxa_throw`
+仍是如实中止降级桩）尚未打通，P26 的全链路边界不变。
+
+**仍未完成**：`llama.cpp` 上游四层源码本体的**目标 ABI 运行时接入**
+（P28 已 vendored `llama-sampler.cpp` 原文并在 mini-std 下语法编译零错误，
+但 `llama-model.cpp` / `llama-context.cpp` / `llama-graph.cpp` 的本地头与
+mmap/logging/unwinder 绑定尚未 vendored）与 `tools/cli` 交互式 CLI 目标 ABI 接入
+（P26 已实现职责对齐的 `llama-cli` 全链路配套实现）；剩余 30+ 个未 vendored 本地头与 mmap/logging/unwinder 绑定；mini-std `<regex>` 的完整 ECMAScript 语义；上游 SIMD 变体单元的完整编译期接入
 （P25 已实现运行期分发）、可选 CPU_REPACK 后端的实机接入（源码与探针已就绪，实机 #PF 待定位）；主流架构（Llama/Qwen 等）的
 完整算子族与更多量化类型（当前 Q4_0 与 Q6_K/Q8_K 点积路径）、页缓存的
 LRU 淘汰/回收与 writable 文件扩容（P23 已实现共享页缓存与写回）、

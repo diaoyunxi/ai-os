@@ -1,2 +1,10 @@
 #pragma once
 #include <stdlib.h>
+namespace std {
+using ::malloc; using ::free; using ::calloc; using ::realloc;
+using ::atoi; using ::atol;
+using ::strtol; using ::strtoul; using ::strtod;
+using ::abs; using ::labs;
+using ::qsort; using ::exit; using ::abort; using ::getenv;
+using ::rand; using ::srand;
+}

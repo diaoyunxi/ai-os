@@ -39,7 +39,7 @@ USER_CFLAGS   := -O2 -ffreestanding -fno-builtin -fno-pic -fno-pie \
 USER_CXXFLAGS := -std=c++17 -fno-exceptions -fno-rtti -nostdinc++ \
                  -I$(CROSS_SYSROOT)/usr/include/cxx
 
-.PHONY: all clean test-libm test-ggml-scalar test-ggml-upstream inspect cmake-kernel font cross-user test-net test-wifi test-wifi-flow test-fs test-shell test-persist test-proc test-thread test-pagecache test-simd-variants test-llama-cli test-mini-random test-usercall test-gguf test-ggml-vecdot test-heap test-quant-infer
+.PHONY: all clean test-libm test-ggml-scalar test-ggml-upstream inspect cmake-kernel font cross-user test-net test-wifi test-wifi-flow test-fs test-shell test-persist test-proc test-thread test-pagecache test-simd-variants test-llama-cli test-mini-random test-mini-regex test-upstream-sampler-syntax test-usercall test-gguf test-ggml-vecdot test-heap test-quant-infer
 
 all: $(BUILD)/ai-os.img
 
@@ -635,6 +635,29 @@ test-thread:
 		-DAI_PROC_HOST_TEST -I include -I kernel tools/test_thread.c \
 		kernel/vm.c kernel/proc.c -o $(BUILD)/test_thread
 	$(BUILD)/test_thread
+
+# P28：mini-std <regex> 子集与完整 libstdc++ 的交叉回归
+test-mini-regex:
+	mkdir -p $(BUILD)/p28
+	g++ -O2 -std=c++17 -c tools/test_mini_regex_golden.cpp \
+		-o $(BUILD)/p28/golden.o
+	g++ -O2 -std=c++17 -fno-exceptions -fno-rtti -nostdinc++ \
+		-I toolchain/sysroot/include/cxx -c tools/test_mini_regex_host.cpp \
+		-o $(BUILD)/p28/host.o
+	g++ -O2 $(BUILD)/p28/*.o -o $(BUILD)/p28/test_mini_regex
+	$(BUILD)/p28/test_mini_regex
+
+# P28：未修改上游 llama-sampler.cpp 在 freestanding mini-std 下语法编译零错误
+# （-fexceptions 与 P20 的 llama-chat.cpp 同口径；仅语法验证，不链接进镜像）
+test-upstream-sampler-syntax:
+	g++ -std=c++17 -fexceptions -fno-rtti -fpermissive -nostdinc++ \
+		-I toolchain/sysroot/include/cxx -I toolchain/sysroot/include \
+		-I include -I user -I third_party/ggml/include \
+		-I third_party/ggml/src -I third_party/ggml/src/ggml-cpu \
+		-I third_party/llama.cpp/include -I third_party/llama.cpp/src \
+		-D_GNU_SOURCE -DGGML_CPU_GENERIC -DAI_MINI_STD_NO_THROW \
+		-fsyntax-only third_party/llama.cpp/src/llama-sampler.cpp
+	@echo "upstream llama-sampler.cpp syntax: PASS (mini-std, freestanding)"
 
 # P27：mini-std 的 string_view / <random> / iterator tag 双标准库交叉回归
 # golden 用完整 libstdc++ 编，host 侧用 -nostdinc++ + mini-std 编

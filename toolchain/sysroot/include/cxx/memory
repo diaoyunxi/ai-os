@@ -2,22 +2,30 @@
 #include <stddef.h>
 #include <utility>
 namespace std {
-template <class T> class unique_ptr {
+/* P28：支持 std::unique_ptr<T, Deleter>（上游 ggml-cpp.h 的
+   ggml_context_ptr / gguf_context_ptr 等智能指针需要）。默认删除器
+   保持原有 delete 语义，不改变 P18~P27 的任何调用点。 */
+template <class T> struct default_delete { void operator()(T *p) const { delete p; } };
+
+template <class T, class Del = default_delete<T>> class unique_ptr {
     T *p_ = nullptr;
+    Del d_;
 public:
     unique_ptr() = default;
     explicit unique_ptr(T *p):p_(p){}
-    unique_ptr(unique_ptr &&o) noexcept : p_(o.p_) { o.p_=nullptr; }
-    unique_ptr &operator=(unique_ptr &&o) noexcept { reset(o.release()); return *this; }
+    unique_ptr(T *p, Del d):p_(p),d_(d){}
+    unique_ptr(unique_ptr &&o) noexcept : p_(o.p_), d_(static_cast<Del&&>(o.d_)) { o.p_=nullptr; }
+    unique_ptr &operator=(unique_ptr &&o) noexcept { reset(o.release()); d_=static_cast<Del&&>(o.d_); return *this; }
     unique_ptr(const unique_ptr&) = delete;
     unique_ptr &operator=(const unique_ptr&) = delete;
-    ~unique_ptr(){ delete p_; }
+    ~unique_ptr(){ if (p_) d_(p_); }
     T *get() const { return p_; }
     T *release(){ T*p=p_;p_=nullptr;return p; }
-    void reset(T *p=nullptr){ delete p_; p_=p; }
+    void reset(T *p=nullptr){ if (p_) d_(p_); p_=p; }
     T &operator*() const { return *p_; }
     T *operator->() const { return p_; }
     explicit operator bool() const { return p_ != nullptr; }
+    Del &get_deleter() { return d_; }
 };
 template <class T> class shared_ptr {
     struct Ctl { T *p; int refs; };

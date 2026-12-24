@@ -10,4 +10,20 @@ struct random_access_iterator_tag : bidirectional_iterator_tag {};
 template <class T> struct iterator_traits { using value_type = T; using difference_type = long; };
 template <class I> auto begin(I &c) -> decltype(c.begin()) { return c.begin(); }
 template <class I> auto end(I &c) -> decltype(c.end()) { return c.end(); }
+/* P28：上游 llama_sampler_mirostat_v2_apply 用 std::distance(first,last) */
+template <class I> long distance(I a, I b) { long n = 0; for (; a != b; ++a) ++n; return n; }
+template <class I, class D> void advance(I &i, D n) { i += n; }
+template <class T> class reverse_iterator {
+    T *p_ = nullptr;
+public:
+    reverse_iterator() = default;
+    explicit reverse_iterator(T *p) : p_(p) {}
+    T &operator*() const { return *(p_ - 1); }
+    T *operator->() const { return p_ - 1; }
+    reverse_iterator &operator++() { --p_; return *this; }
+    reverse_iterator operator++(int) { reverse_iterator t = *this; --p_; return t; }
+    reverse_iterator &operator--() { ++p_; return *this; }
+    bool operator==(const reverse_iterator &o) const { return p_ == o.p_; }
+    bool operator!=(const reverse_iterator &o) const { return p_ != o.p_; }
+};
 }

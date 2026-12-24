@@ -40,5 +40,57 @@ public:
     auto begin() const { return d_.begin(); }
     auto end() const { return d_.end(); }
 };
-template <class K, class V> class unordered_multimap : public unordered_map<K,V> {};
+/* P28：真正的多键映射（原先错误地继承 unordered_map，operator[] 会
+   覆盖同键项且无 equal_range）。上游 llama-sampler.cpp 的 DRY 采样器用
+   token_sequences / dry_processed_breakers 的 equal_range 遍历同键区间。
+   线性向量实现，插入时把同键项聚在一起，保证 equal_range 返回连续区间。 */
+template <class K, class V> class unordered_multimap {
+public:
+    using value_type = pair<K,V>;
+    using iterator = value_type *;
+    using const_iterator = const value_type *;
+private:
+    vector<value_type> d_;
+public:
+    unordered_multimap() = default;
+    size_t size() const { return d_.size(); }
+    bool empty() const { return d_.empty(); }
+    void clear() { d_.clear(); }
+    void reserve(size_t n) { d_.reserve(n); }
+    template <class... A> iterator emplace(const K &k, A&&... a) {
+        size_t at = d_.size();
+        for (size_t i = d_.size(); i > 0; --i)
+            if (d_[i - 1].first == k) { at = i; break; }
+        value_type v(k, V(static_cast<A&&>(a)...));
+        d_.insert(d_.begin() + at, &v, &v + 1);
+        return d_.begin() + at;
+    }
+    iterator find(const K &k) {
+        for (size_t i = 0; i < d_.size(); ++i) if (d_[i].first == k) return d_.begin() + i;
+        return end();
+    }
+    const_iterator find(const K &k) const {
+        for (size_t i = 0; i < d_.size(); ++i) if (d_[i].first == k) return d_.begin() + i;
+        return end();
+    }
+    size_t count(const K &k) const {
+        size_t n = 0; for (size_t i = 0; i < d_.size(); ++i) if (d_[i].first == k) ++n; return n;
+    }
+    pair<iterator,iterator> equal_range(const K &k) {
+        size_t a = d_.size(), b = a;
+        for (size_t i = 0; i < d_.size(); ++i) if (d_[i].first == k) { if (a == d_.size()) a = i; b = i + 1; }
+        if (a == d_.size()) return { end(), end() };
+        return { d_.begin() + a, d_.begin() + b };
+    }
+    size_t erase(const K &k) {
+        size_t n = 0;
+        for (size_t i = 0; i < d_.size(); )
+            if (d_[i].first == k) { d_.erase(d_.begin() + i); ++n; } else ++i;
+        return n;
+    }
+    iterator begin() { return d_.begin(); }
+    iterator end() { return d_.end(); }
+    const_iterator begin() const { return d_.begin(); }
+    const_iterator end() const { return d_.end(); }
+};
 }

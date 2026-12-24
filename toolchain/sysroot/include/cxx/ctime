@@ -1,0 +1,5 @@
+#pragma once
+/* P28：mini-std 的 <ctime> 转发到 sysroot 的 C <time.h>。
+   freestanding 目标无 libstdc++，上游 llama-sampler.cpp 只用到该头的声明。 */
+#include <time.h>
+namespace std { using ::clock_t; using ::time_t; using ::tm; using ::clock; using ::time; using ::difftime; }

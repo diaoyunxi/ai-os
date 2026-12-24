@@ -1,0 +1,314 @@
+#pragma once
+/* ==========================================================================
+ * P28：mini-std 的 <regex> 有限子集实现。
+ *
+ * 目的：让未修改的上游 llama-grammar.h（#include <regex>）与其触发词
+ * 逻辑能在 freestanding 目标 ABI 编译运行。上游只用到：
+ *   std::regex(str)、std::regex_match(s, match, re)、
+ *   std::regex_search(s, match, re)、std::smatch 的 size/position/length。
+ *
+ * **如实边界**：这是 ECMAScript 语法子集，不是完整 std::regex。
+ * 支持：字面量、. 、^/$ 锚、[...] 与 [^...] 及范围、\d\w\s\D\W\S 与
+ * 常见转义、捕获组 (...) 、非捕获组 (?:...) 、| 分支、* + ? 与 {m,n}，
+ * 均为贪心回溯匹配。不支持：后向引用、环视、命名组、Unicode 属性、
+ * icase/multiline 等 flag、locale/排序规则。
+ *
+ * 正确性由工具链用完整 libstdc++ 的 std::regex 出 golden 交叉验证
+ * （tools/test_mini_regex_host.cpp），只声称在已验证子集内一致。
+ * ========================================================================== */
+#include <stddef.h>
+#include <string.h>
+#include <string>
+#include <vector>
+
+namespace std {
+
+struct ai_regex_span {
+    size_t pos = string::npos;
+    size_t len = 0;
+    bool matched() const { return pos != string::npos; }
+};
+
+class smatch {
+    vector<ai_regex_span> g_;
+public:
+    size_t size() const { return g_.size(); }
+    bool empty() const { return g_.empty(); }
+    size_t position(size_t i = 0) const { return i < g_.size() ? g_[i].pos : string::npos; }
+    size_t length(size_t i = 0) const { return i < g_.size() ? g_[i].len : 0; }
+    ai_regex_span &group(size_t i) {
+        while (g_.size() <= i) g_.push_back(ai_regex_span());
+        return g_[i];
+    }
+    void reset(size_t n) { g_.clear(); while (g_.size() < n) g_.push_back(ai_regex_span()); }
+    string str(size_t i = 0) const { return string(); }   /* 上游未用，不伪造内容 */
+};
+
+namespace ai_regex_detail {
+
+struct State { size_t pos; vector<ai_regex_span> cap; };
+
+struct Node {
+    enum Kind { LIT, ANY, CLASS, CONCAT, ALT, REPEAT, GROUP, ANCHOR_BEGIN, ANCHOR_END } kind;
+    char lit = 0;
+    bool neg = false;
+    vector<char> chars;              /* CLASS：显式字符 */
+    vector<unsigned char> cats;      /* CLASS：'d','w','s','D','W','S' */
+    vector<Node> kids;               /* CONCAT / ALT / REPEAT / GROUP */
+    int idx = -1;                    /* GROUP：捕获组号 */
+    int rmin = 0, rmax = -1;         /* REPEAT：-1 表示无限 */
+};
+
+inline bool cat_match(unsigned char c, char k) {
+    bool digit = c >= '0' && c <= '9';
+    bool word  = digit || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';
+    bool space = c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == '\v';
+    switch (k) {
+        case 'd': return digit;  case 'D': return !digit;
+        case 'w': return word;   case 'W': return !word;
+        case 's': return space;  case 'S': return !space;
+    }
+    return false;
+}
+
+struct Parser {
+    const char *p;
+    int groups = 0;
+    explicit Parser(const char *s) : p(s) {}
+    char peek() const { return *p; }
+    char take() { return *p ? *p++ : 0; }
+
+    Node parse_alt() {
+        Node n; n.kind = Node::ALT;
+        n.kids.push_back(parse_concat());
+        while (peek() == '|') { take(); n.kids.push_back(parse_concat()); }
+        if (n.kids.size() == 1) return n.kids[0];
+        return n;
+    }
+    Node parse_concat() {
+        Node n; n.kind = Node::CONCAT;
+        while (peek() && peek() != '|' && peek() != ')')
+            n.kids.push_back(parse_repeat());
+        return n;
+    }
+    Node parse_repeat() {
+        Node atom = parse_atom();
+        char c = peek();
+        int lo = -1, hi = -1;
+        if (c == '*') { take(); lo = 0; hi = -1; }
+        else if (c == '+') { take(); lo = 1; hi = -1; }
+        else if (c == '?') { take(); lo = 0; hi = 1; }
+        else if (c == '{') {
+            const char *save = p;
+            take();
+            if (peek() >= '0' && peek() <= '9') {
+                lo = 0; while (peek() >= '0' && peek() <= '9') lo = lo * 10 + (take() - '0');
+                hi = lo;
+                if (peek() == ',') {
+                    take(); hi = -1;
+                    if (peek() >= '0' && peek() <= '9') {
+                        hi = 0; while (peek() >= '0' && peek() <= '9') hi = hi * 10 + (take() - '0');
+                    }
+                }
+                if (peek() != '}') { p = save; lo = hi = -1; }
+                else take();
+            } else { p = save; lo = hi = -1; }
+        }
+        if (lo < 0) return atom;
+        /* 非贪心后缀 '?'：子集按贪心处理 */
+        if (peek() == '?') take();
+        Node r; r.kind = Node::REPEAT; r.kids.push_back(atom); r.rmin = lo; r.rmax = hi;
+        return r;
+    }
+    static char escaped_class(char c) {
+        switch (c) { case 'd': case 'D': case 'w': case 'W': case 's': case 'S': return c; }
+        return 0;
+    }
+    Node parse_atom() {
+        Node n; char c = take();
+        if (c == '^') { n.kind = Node::ANCHOR_BEGIN; return n; }
+        if (c == '$') { n.kind = Node::ANCHOR_END; return n; }
+        if (c == '.') { n.kind = Node::ANY; return n; }
+        if (c == '(') {
+            bool capture = true;
+            if (peek() == '?') { take(); if (peek() == ':') { take(); capture = false; } }
+            int idx = capture ? ++groups : -1;
+            Node sub = parse_alt();
+            if (peek() == ')') take();
+            if (!capture) return sub;
+            Node g; g.kind = Node::GROUP; g.idx = idx; g.kids.push_back(sub);
+            return g;
+        }
+        if (c == '[') {
+            n.kind = Node::CLASS;
+            if (peek() == '^') { take(); n.neg = true; }
+            while (peek() && peek() != ']') {
+                char a = take();
+                if (a == '\\') {
+                    char e = take(); char k = escaped_class(e);
+                    if (k) n.cats.push_back((unsigned char)k); else n.chars.push_back(e);
+                    continue;
+                }
+                if (peek() == '-' && p[1] && p[1] != ']') {
+                    take(); char b = take();
+                    for (int v = (unsigned char)a; v <= (unsigned char)b; ++v) n.chars.push_back((char)v);
+                } else n.chars.push_back(a);
+            }
+            if (peek() == ']') take();
+            return n;
+        }
+        if (c == '\\') {
+            char e = take(); char k = escaped_class(e);
+            if (k) { n.kind = Node::CLASS; n.cats.push_back((unsigned char)k); return n; }
+            n.kind = Node::LIT; n.lit = e; return n;
+        }
+        n.kind = Node::LIT; n.lit = c; return n;
+    }
+};
+
+struct Matcher {
+    const string &s;
+    const size_t n;
+    explicit Matcher(const string &str) : s(str), n(str.size()) {}
+
+    bool class_ok(const Node &nd, char ch) const {
+        unsigned char c = (unsigned char)ch;
+        bool hit = false;
+        for (size_t i = 0; i < nd.chars.size() && !hit; ++i)
+            if ((unsigned char)nd.chars[i] == c) hit = true;
+        for (size_t i = 0; i < nd.cats.size() && !hit; ++i)
+            if (cat_match(c, (char)nd.cats[i])) hit = true;
+        return nd.neg ? !hit : hit;
+    }
+
+    /* 枚举该节点从 st 出发所有可达 (pos, captures)，贪心优先（长结果在前） */
+    vector<State> run(const Node &nd, State st) const {
+        vector<State> out;
+        switch (nd.kind) {
+            case Node::ANCHOR_BEGIN: if (st.pos == 0) out.push_back(st); break;
+            case Node::ANCHOR_END:   if (st.pos == n) out.push_back(st); break;
+            case Node::LIT:
+                if (st.pos < n && s[st.pos] == nd.lit) { st.pos++; out.push_back(st); }
+                break;
+            case Node::ANY:
+                if (st.pos < n && s[st.pos] != '\n') { st.pos++; out.push_back(st); }
+                break;
+            case Node::CLASS:
+                if (st.pos < n && class_ok(nd, s[st.pos])) { st.pos++; out.push_back(st); }
+                break;
+            case Node::GROUP: {
+                size_t start = st.pos;
+                while (st.cap.size() <= (size_t)nd.idx) st.cap.push_back(ai_regex_span());
+                vector<State> sub = run(nd.kids[0], st);
+                for (size_t i = 0; i < sub.size(); ++i) {
+                    sub[i].cap[nd.idx].pos = start;
+                    sub[i].cap[nd.idx].len = sub[i].pos - start;
+                    out.push_back(sub[i]);
+                }
+                break;
+            }
+            case Node::ALT:
+                for (size_t i = 0; i < nd.kids.size(); ++i) {
+                    vector<State> b = run(nd.kids[i], st);
+                    for (size_t j = 0; j < b.size(); ++j) out.push_back(b[j]);
+                }
+                break;
+            case Node::CONCAT: {
+                vector<State> cur; cur.push_back(st);
+                for (size_t k = 0; k < nd.kids.size(); ++k) {
+                    vector<State> next;
+                    for (size_t i = 0; i < cur.size(); ++i) {
+                        vector<State> b = run(nd.kids[k], cur[i]);
+                        for (size_t j = 0; j < b.size(); ++j) next.push_back(b[j]);
+                    }
+                    cur = next;
+                    if (cur.empty()) break;
+                }
+                out = cur;
+                break;
+            }
+            case Node::REPEAT: {
+                /* BFS 展开重复次数，记录每层状态；贪心 = 从深层往浅层输出 */
+                vector<vector<State>> levels;
+                vector<State> cur; cur.push_back(st);
+                levels.push_back(cur);
+                int depth = 0;
+                int hi = nd.rmax < 0 ? (int)n + 1 : nd.rmax;
+                while (!cur.empty() && depth < hi && depth < 512) {
+                    vector<State> next;
+                    for (size_t i = 0; i < cur.size(); ++i) {
+                        vector<State> b = run(nd.kids[0], cur[i]);
+                        for (size_t j = 0; j < b.size(); ++j)
+                            if (b[j].pos > cur[i].pos || nd.kids[0].kind == Node::ANCHOR_BEGIN
+                                || nd.kids[0].kind == Node::ANCHOR_END) next.push_back(b[j]);
+                    }
+                    ++depth;
+                    if (next.empty()) break;
+                    levels.push_back(next);
+                    cur = next;
+                }
+                for (int d = (int)levels.size() - 1; d >= nd.rmin && d >= 0; --d)
+                    for (size_t i = 0; i < levels[d].size(); ++i) out.push_back(levels[d][i]);
+                break;
+            }
+        }
+        return out;
+    }
+};
+
+inline Node parse(const char *pat) { return Parser(pat).parse_alt(); }
+
+} // namespace ai_regex_detail
+
+class regex {
+    string pat_;
+    ai_regex_detail::Node root_;
+    int ngroups_ = 0;
+public:
+    regex() { root_.kind = ai_regex_detail::Node::CONCAT; }
+    explicit regex(const char *p) { assign(p); }
+    explicit regex(const string &p) { assign(p.c_str()); }
+    void assign(const char *p) {
+        pat_ = p ? p : "";
+        ai_regex_detail::Parser ps(pat_.c_str());
+        root_ = ps.parse_alt();
+        ngroups_ = ps.groups;
+    }
+    regex &operator=(const regex &o) { pat_ = o.pat_; root_ = o.root_; ngroups_ = o.ngroups_; return *this; }
+    const string &pattern() const { return pat_; }
+    const ai_regex_detail::Node &root() const { return root_; }
+    int groups() const { return ngroups_; }
+};
+
+inline bool ai_regex_run(const string &s, smatch &m, const regex &re, bool full)
+{
+    ai_regex_detail::Matcher mt(s);
+    size_t ncap = (size_t)re.groups() + 1;
+    size_t starts = full ? 1 : s.size() + 1;
+    for (size_t start = 0; start < starts; ++start) {
+        ai_regex_detail::State st;
+        st.pos = start;
+        st.cap.clear();
+        while (st.cap.size() < ncap) st.cap.push_back(ai_regex_span());
+        vector<ai_regex_detail::State> rs = mt.run(re.root(), st);
+        for (size_t i = 0; i < rs.size(); ++i) {
+            if (full && rs[i].pos != s.size()) continue;
+            m.reset(ncap);
+            m.group(0).pos = start;
+            m.group(0).len = rs[i].pos - start;
+            for (size_t g = 1; g < ncap && g < rs[i].cap.size(); ++g) {
+                m.group(g).pos = rs[i].cap[g].pos;
+                m.group(g).len = rs[i].cap[g].len;
+            }
+            return true;
+        }
+    }
+    return false;
+}
+
+inline bool regex_match(const string &s, smatch &m, const regex &re) { return ai_regex_run(s, m, re, true); }
+inline bool regex_match(const string &s, const regex &re) { smatch m; return ai_regex_run(s, m, re, true); }
+inline bool regex_search(const string &s, smatch &m, const regex &re) { return ai_regex_run(s, m, re, false); }
+inline bool regex_search(const string &s, const regex &re) { smatch m; return ai_regex_run(s, m, re, false); }
+
+} // namespace std

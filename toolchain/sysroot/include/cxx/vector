@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <initializer_list>
+#include <iterator>
 #include <utility>
 #include <limits>
 #include <new>
@@ -26,10 +27,15 @@ public:
     using value_type = T;
     using iterator = T *;
     using const_iterator = const T *;
+    using reverse_iterator = std::reverse_iterator<T>;
+    using const_reverse_iterator = std::reverse_iterator<const T>;
     vector() = default;
     vector(size_t n) { resize(n); }
     vector(size_t n, const T &v) { resize(n, v); }
     vector(initializer_list<T> il) { for (auto &x : il) push_back(x); }
+    /* P28：上游 llama_sampler_init_logit_bias 用 vector(first, last) 构造 */
+    template <class It, typename std::enable_if<!std::is_integral<It>::value, int>::type = 0>
+    vector(It first, It last) { for (; first != last; ++first) push_back(*first); }
     vector(const vector &o) { grow(o.n_); for (size_t i = 0; i < o.n_; ++i) new (d_ + i) T(o.d_[i]); n_ = o.n_; }
     vector(vector &&o) noexcept : d_(o.d_), n_(o.n_), cap_(o.cap_) { o.d_ = nullptr; o.n_ = o.cap_ = 0; }
     vector &operator=(const vector &o) { if (this != &o) { clear(); grow(o.n_); for (size_t i=0;i<o.n_;++i) new(d_+i) T(o.d_[i]); n_=o.n_; } return *this; }
@@ -44,6 +50,11 @@ public:
     const T *begin() const { return d_; }
     T *end() { return d_ + n_; }
     const T *end() const { return d_ + n_; }
+    /* P28：上游 llama_sampler_get_seed 逆序遍历 samplers */
+    reverse_iterator rbegin() { return reverse_iterator(end()); }
+    reverse_iterator rend() { return reverse_iterator(begin()); }
+    const_reverse_iterator rbegin() const { return const_reverse_iterator(end()); }
+    const_reverse_iterator rend() const { return const_reverse_iterator(begin()); }
     T &front() { return d_[0]; }
     const T &front() const { return d_[0]; }
     T &back() { return d_[n_-1]; }
@@ -82,4 +93,11 @@ public:
     }
     void swap(vector &o) { auto d=d_;auto n=n_;auto c=cap_; d_=o.d_;n_=o.n_;cap_=o.cap_;o.d_=d;o.n_=n;o.cap_=c; }
 };
+/* P28：上游 DRY 采样器比较 vector<llama_token> 与 it->second */
+template <class T> bool operator==(const vector<T> &a, const vector<T> &b) {
+    if (a.size() != b.size()) return false;
+    for (size_t i = 0; i < a.size(); ++i) if (!(a[i] == b[i])) return false;
+    return true;
+}
+template <class T> bool operator!=(const vector<T> &a, const vector<T> &b) { return !(a == b); }
 }

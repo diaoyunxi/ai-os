@@ -49,7 +49,7 @@ jobs:
           echo "::notice::entries: ELF=$(readelf -h build/bootx64.so | grep 'Entry point') PE=$(objdump -f build/BOOTX64.EFI | grep -i 'start address')"
           echo "::notice::PE sections: $(objdump -h build/BOOTX64.EFI | grep -E '^ *[0-9]+ ' | tr '\n' '|')"
           for t in test-net test-wifi test-wifi-flow test-fs test-shell \
-                   test-persist test-proc test-pmm test-vm-fallback test-lfn test-gs test-libm test-ggml-scalar test-ggml-upstream test-ggml-vecdot test-quant-infer test-step-infer test-transformer test-llama test-llama-generic test-bpe test-quant-llama test-ggml-base test-demand-probe test-freestanding-math test-heap test-usercall test-gguf test-efi test-gguf-loader test-vsnprintf test-ggml-cpu test-gguf-upstream test-fat-pread test-upstream-graph test-llama-hparams test-llama-arch test-mini-map test-llama-chat test-chat-bpe-e2e test-thread test-pagecache test-simd-variants test-llama-cli test-mini-random; do
+                   test-persist test-proc test-pmm test-vm-fallback test-lfn test-gs test-libm test-ggml-scalar test-ggml-upstream test-ggml-vecdot test-quant-infer test-step-infer test-transformer test-llama test-llama-generic test-bpe test-quant-llama test-ggml-base test-demand-probe test-freestanding-math test-heap test-usercall test-gguf test-efi test-gguf-loader test-vsnprintf test-ggml-cpu test-gguf-upstream test-fat-pread test-upstream-graph test-llama-hparams test-llama-arch test-mini-map test-llama-chat test-chat-bpe-e2e test-thread test-pagecache test-simd-variants test-llama-cli test-mini-random test-mini-regex test-upstream-sampler-syntax; do
             echo "::group::$t"
             if make "$t" > /tmp/mk.log 2>&1; then
               echo "::endgroup::"
@@ -251,7 +251,7 @@ jobs:
            echo "::notice::p22 lines: $(grep -aE 'P22 |threads\+futex|proc: thread|texit\(' build/serial.log build/debugcon.log | tail -60 | tr '\n' '|')"
            echo "::notice::p23 lines: $(grep -aE 'P23 |page cache|writeback|shared write fault' build/serial.log build/debugcon.log | tail -60 | tr '\n' '|')"
            echo "::notice::p24 lines: $(grep -aE 'cpu mt|threadpool|ggml upstream threadpool|texit\(' build/serial.log build/debugcon.log | tail -60 | tr '\n' '|')"
-           echo "::notice::p25 lines: $(grep -aE 'simd variants|CPU_REPACK|repack:|ggml upstream cpu repack|AI OS SIMD|P25 boot|mini std P27|killed by|fault_addr' build/serial.log build/debugcon.log | tail -60 | tr '\n' '|')"
+           echo "::notice::p25 lines: $(grep -aE 'simd variants|CPU_REPACK|repack:|ggml upstream cpu repack|AI OS SIMD|P25 boot|mini std P27|mini std P28|killed by|fault_addr' build/serial.log build/debugcon.log | tail -60 | tr '\n' '|')"
             echo "::notice::quant lines: $(grep -aE 'quant:|quant logits|AI OS quant token|GGUF_INF|autorun:' build/serial.log | head -60 | tr '\n' '|')"
             if (( QRC != 124 )); then
               echo "::warning::QEMU exited with rc=$QRC before timeout (no-reboot or firmware exit)"
@@ -367,6 +367,9 @@ jobs:
           check "cpu mt: compute status=0 n_threads=3"
           grep -qF "AI OS SIMD variants: PASS" build/smoke.log || \
             { echo "::error::P25 SIMD variants probe did not pass on target"; exit 1; }
+          check "mini std P28 regex target ABI: PASS (8 checks, 0 failures)"
+          grep -qF "mini std P28 regex target ABI: PASS (8 checks, 0 failures)" build/smoke.log || \
+            { echo "::error::P28 mini-std regex probe did not pass on target"; exit 1; }
           check "mini std P27 target ABI: PASS (7 checks, 0 failures"
           grep -qF "mini std P27 target ABI: PASS (7 checks, 0 failures" build/smoke.log || \
             { echo "::error::P27 mini-std string_view/random probe did not pass on target"; exit 1; }

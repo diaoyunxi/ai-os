@@ -1,5 +1,6 @@
 #pragma once
 #include <utility>
+#include <iterator>
 namespace std {
 template <class I, class T> I find(I a, I b, const T &v){ for(;a!=b;++a) if(*a==v)return a; return b; }
 template <class I, class F> I find_if(I a, I b, F f){ for(;a!=b;++a) if(f(*a))return a; return b; }
@@ -30,11 +31,11 @@ template <class I> void reverse(I a, I b){ while(a<b && a!=--b) swap(*a++,*b); }
 template <class T> const T &min(const T &a,const T &b){ return a<b?a:b; }
 template <class T> const T &max(const T &a,const T &b){ return b<a?a:b; }
 template <class T> const T &clamp(const T &v,const T &lo,const T &hi){ return v<lo?lo:(hi<v?hi:v); }
-/* P20：llama_chat_builtin_templates 用 std::advance(it, 1) 遍历 map。 */
-template <class I, class D> void advance(I &i, D n){ i += n; }
 template <class I, class O, class F> O transform(I a, I b, O o, F f){ for(;a!=b;++a)*o++=f(*a); return o; }
 template <class I, class T> void fill(I a, I b, const T &v){ for(;a!=b;++a)*a=v; }
 template <class I, class O> O copy(I a, I b, O o){ for(;a!=b;++a)*o++=*a; return o; }
 template <class I, class T> T accumulate(I a, I b, T v){ for(;a!=b;++a)v+=*a; return v; }
+/* P28：原 <numeric> 的 iota 归并到此头，<numeric> 改为转发 */
+template <class I, class T> void iota(I a, I b, T v){ for(;a!=b;++a,++v)*a = v; }
 template <class T> void swap_ranges(T *a, T *b, size_t n){ for(size_t i=0;i<n;++i)swap(a[i],b[i]); }
 }

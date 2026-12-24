@@ -1,5 +1,4 @@
 #pragma once
-namespace std {
-template <class I, class T> T accumulate(I a, I b, T v){ for(;a!=b;++a)v+=*a; return v; }
-template <class I, class T> void iota(I a, I b, T v){ for(;a!=b;++a)*a++ = v++; }
-}
+/* P28：accumulate/iota 已由 <algorithm> 提供（P18 起），此头只做转发，
+   避免上游 llama-sampler.cpp 同时 include <algorithm> 与 <numeric> 时重复定义。 */
+#include <algorithm>

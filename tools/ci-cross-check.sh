@@ -117,6 +117,10 @@ g++ "${CXXFLAGS[@]}" "${TARGET_FLAGS[@]}" "${INC[@]}" \
     "$TMP/crt0.o" "$TMP/libc.o" "$TMP/libm.o" -o "$OUT/mini_std.elf"
 # P27：mini-std string_view / <random> / iterator tag 的目标 ABI 编译验证；
 # 主镜像用的同份源码去掉 main，由 gguf_infer.c 开机调用 selftest
+echo "==> compile mini-std P28 regex probe for AI OS"
+g++ "${CXXFLAGS[@]}" "${TARGET_FLAGS[@]}" "${INC[@]}" \
+    -DAI_MINI_STD_P28_NO_MAIN \
+    -c "$ROOT/user/mini_std_p28.cpp" -o "$TMP/mini_std_p28.o"
 echo "==> compile mini-std P27 probe for AI OS"
 g++ "${CXXFLAGS[@]}" "${TARGET_FLAGS[@]}" "${INC[@]}" \
     -DAI_MINI_STD_P27_NO_MAIN \
@@ -156,7 +160,7 @@ build "$OUT/gguf_infer.elf" gcc -std=gnu11 -D_GNU_SOURCE -DGGML_CPU_GENERIC -DAI
     "$ROOT/user/bpe_tokenizer.c" \
     "$ROOT/user/thread_probe.c" "$ROOT/user/pagecache_probe.c" \
     "$ROOT/user/simd_variants.c" \
-    "$ROOT/user/llama_cli.c" "$TMP/mini_std_p27.o" \
+    "$ROOT/user/llama_cli.c" "$TMP/mini_std_p27.o" "$TMP/mini_std_p28.o" \
     "$ROOT/user/quant_llama.c"
 
 echo "==> verify ELF64 / x86-64 / ET_EXEC / load base / entry / symbols"
