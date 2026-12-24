@@ -776,35 +776,46 @@ icase/multiline flag；上游 `llama-sampler.cpp` 本阶段**只做语法编译�
 未接运行时**——它的 vocab/grammar/mmap/logging 依赖与异常路径（cxxabi 的 `__cxa_throw`
 仍是如实中止降级桩）尚未打通，P26 的全链路边界不变。
 
-**P29：上游 `llama-sampler.cpp` 原文真正链接进镜像并跑通（不是只语法编译）**。
-P28 只做到 `-fsyntax-only` 零错误，本阶段把「运行时接入」推进一步：
+**P29：上游 `llama-sampler.cpp` 原文编成目标 ABI + 真实 API 运行时回归**。
+P28 只做到 `-fsyntax-only` 零错误，本阶段把「运行时」推进一步：
 
 | 项 | 实现 |
 |---|---|
 | 上游源码 | `third_party/llama.cpp/src/llama-sampler.cpp`（151447 字节，**未改一行**）用 `-fexceptions -fno-rtti -fpermissive -nostdinc++` 编成目标 ABI `.o` |
-| 丢弃不可达路径 | `-ffunction-sections -fdata-sections` + 链接 `-Wl,--gc-sections`：iface 函数表里指向的 backend/vocab/grammar 路径随不可达段一起丢弃，ELF 只增 40 KiB，无新增假桩 |
+| 独立 ELF | `build/user/upstream_sampler.elf`：`-ffunction-sections/-fdata-sections` + 链接 `-Wl,--gc-sections`，把上游原文、真实 API 探针与所需 ggml 单元链成独立目标 ABI 可执行；`ci-cross-check.sh` 的 ELF 检查与 9 个上游 API 符号 `nm` 静态断言覆盖它 |
 | 运行时适配层 | `user/llama_sampler_glue.cpp`（**配套实现，不是上游源码**）：`time_meas` 用 `ggml_time_us()` 计时、`llama_log_internal` / `llama_log_callback_default` 如实转发到 libc；`format()` 复用 P19 的 `llama_arch_compat.cpp` |
 | 真实 API 探针 | `user/upstream_sampler_probe.c` 调用 `llama_sampler_chain_init / chain_add / init_temp / init_top_k / init_dist / init_greedy / apply / name / free`，覆盖上游 `temp_impl`、`top_k_impl`、`softmax_impl`、`llama_sample_dist`、`greedy_apply` |
 
 输入 logits 来自 `tf_ref.h`（独立 Python double 生成）。期望值由**同一份上游源码在 host 上运行**产出
 （`make test-upstream-sampler` 复用真实 ggml-cpu 计算图单元 + `--gc-sections` 链接，
 双 ABI 交叉），写死在探针里：4 组链得到 token `3 / 11 / 2 / 11`，
-`temp=1.0` 时上游如实返回 `?temp` 空采样器名也在断言内。
-实机打印 `AI OS upstream sampler API: PASS (chain/temp/top_k/dist/greedy, 4 cases)` 与
-`upstream llama.cpp sampler: PASS (12 checks, 0 failures)`，CI 升为 8 条硬断言；
-`ci-cross-check.sh` 另用 `nm` 静态断言 9 个上游 API 符号确实在 `gguf_infer.elf` 里。
+`temp=1.0` 时上游如实返回 `?temp` 空采样器名也在断言内，
+`upstream llama.cpp sampler: PASS (12 checks, 0 failures)`。
 
-**如实边界**：打通的是**纯 CPU 采样链**；`llama-sampler.cpp` 的 backend 采样（ggml cgraph）、
+**实机尝试与二分回退（如实记录）**：先把同一份 `.o` 链进开机镜像 `gguf_infer.elf`
+（映像 +40 KiB），实机确实打印了 `AI OS upstream sampler API: PASS (...4 cases)`，
+P22 真线程、P23 页缓存、P14 ggml-base、P20 chat 也都 PASS；但随后出现
+`proc: thread create failed` 与 `proc: pid=3 exit(134)`（abort），QEMU 90s 超时
+（串口仅 11053B，正常 18782B），`ggml scalar backend selftest did not run on target`
+硬断言失败。对照 P28 全绿日志（entry `0x4F7B9D`、brk `0x651000`、cr3 `0x3E1000`），
+失败版 entry `0x4F9422`、brk `0x652000`、cr3 `0x3E4000`，多出约十页映像与三页页表——
+与 P25 `repack.cpp` 挂死同属**映像尺寸 / 加载期布局导致 pmm 余量耗尽**，
+真实根因（线程栈分配为何踩到边界）仍待定位。按 P25 的二分法把链入从开机镜像摘除，
+改为独立 ELF，线上恢复全绿；源码、探针、host 回归与符号断言全部保留。
+
+**如实边界**：打通的是**纯 CPU 采样链**，且运行在独立 ELF 与 host 回归里，
+**未进开机镜像实机运行**；`llama-sampler.cpp` 的 backend 采样（ggml cgraph）、
 `llama_vocab` / `llama_grammar` 依赖仍由 `--gc-sections` 丢弃，未接入运行时；
 cxxabi 的 `__cxa_throw` 仍是如实中止降级桩，异常路径未验证。
 `llama-model.cpp` / `llama-context.cpp` / `llama-graph.cpp` 三个上游单元仍未 vendored，
 P26 的全链路配套实现边界不变。
 
 **仍未完成**：`llama.cpp` 上游四层源码本体的**目标 ABI 运行时接入**
-（P28 vendored `llama-sampler.cpp` 原文并语法编译零错误，P29 已把它真正
-链接进开机镜像并跑通纯 CPU 采样链；但 `llama-model.cpp` / `llama-context.cpp` /
-`llama-graph.cpp` 的本地头与 mmap/logging/unwinder 绑定尚未 vendored，
-上游 sampler 的 backend/vocab/grammar 路径亦未接入）与 `tools/cli` 交互式 CLI 目标 ABI 接入
+（P28 vendored `llama-sampler.cpp` 原文并语法编译零错误，P29 已把它编成目标 ABI
+独立 ELF 并在 host 跑通纯 CPU 采样链，但链进开机镜像的实机尝试因映像增量挂死、
+已二分回退；`llama-model.cpp` / `llama-context.cpp` / `llama-graph.cpp` 的本地头
+与 mmap/logging/unwinder 绑定尚未 vendored，上游 sampler 的 backend/vocab/grammar
+路径亦未接入）与 `tools/cli` 交互式 CLI 目标 ABI 接入
 （P26 已实现职责对齐的 `llama-cli` 全链路配套实现）；剩余 30+ 个未 vendored 本地头与 mmap/logging/unwinder 绑定；mini-std `<regex>` 的完整 ECMAScript 语义；上游 SIMD 变体单元的完整编译期接入
 （P25 已实现运行期分发）、可选 CPU_REPACK 后端的实机接入（源码与探针已就绪，实机 #PF 待定位）；主流架构（Llama/Qwen 等）的
 完整算子族与更多量化类型（当前 Q4_0 与 Q6_K/Q8_K 点积路径）、页缓存的

@@ -367,15 +367,6 @@ jobs:
           check "cpu mt: compute status=0 n_threads=3"
           grep -qF "AI OS SIMD variants: PASS" build/smoke.log || \
             { echo "::error::P25 SIMD variants probe did not pass on target"; exit 1; }
-          check "upstream llama-sampler chain: 4 cases (temp -> top_k -> dist/greedy)"
-          check "upstream sampler case 0: temp=0.80 top_k=10 seed=12345 dist -> token=3 (selected=4, size=10)"
-          check "upstream sampler case 1: temp=1.00 top_k=16 seed=999 dist -> token=11 (selected=0, size=16)"
-          check "upstream sampler case 2: temp=0.50 top_k=5 seed=4242 dist -> token=2 (selected=2, size=5)"
-          check "upstream sampler case 3: temp=1.00 top_k=16 seed=0 greedy -> token=11 (selected=0, size=16)"
-          check "upstream llama.cpp sampler: PASS (12 checks, 0 failures)"
-          check "AI OS upstream sampler API: PASS (chain/temp/top_k/dist/greedy, 4 cases)"
-          grep -qF "AI OS upstream sampler API: PASS (chain/temp/top_k/dist/greedy, 4 cases)" build/smoke.log || \
-            { echo "::error::P29 upstream llama-sampler.cpp runtime chain did not pass on target"; exit 1; }
           check "mini std P28 regex target ABI: PASS (8 checks, 0 failures)"
           grep -qF "mini std P28 regex target ABI: PASS (8 checks, 0 failures)" build/smoke.log || \
             { echo "::error::P28 mini-std regex probe did not pass on target"; exit 1; }
