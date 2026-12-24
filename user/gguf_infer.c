@@ -29,6 +29,7 @@ int ai_cpu_repack_probe_run(void);
 int ai_llama_cli_run(const char *path);
 int mini_std_p27_selftest(void);
 int mini_std_p28_selftest(void);
+int ai_upstream_sampler_probe(void);
 int main(void)
 {
     static char report[8192];
@@ -37,6 +38,8 @@ int main(void)
     { int p27 = mini_std_p27_selftest(); if (p27) printf("mini std P27: FAIL (%d)\n", p27); }
     /* P28：mini-std <regex> 子集在目标 ABI 的实机自检 */
     { int p28 = mini_std_p28_selftest(); if (p28) printf("mini std P28: FAIL (%d)\n", p28); }
+    /* P29：未修改上游 llama-sampler.cpp 的真实 API 采样链 */
+    { int p29 = ai_upstream_sampler_probe(); if (p29) printf("upstream sampler: FAIL (%d)\n", p29); }
     /* P22：真线程 + futex 实机探针（独立，失败不影响后续推理链路） */
     { int tr = ai_thread_run(); (void)tr; }
     /* P23：共享页缓存 + 写回实机探针 */

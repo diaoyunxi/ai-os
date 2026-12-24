@@ -117,6 +117,21 @@ g++ "${CXXFLAGS[@]}" "${TARGET_FLAGS[@]}" "${INC[@]}" \
     "$TMP/crt0.o" "$TMP/libc.o" "$TMP/libm.o" -o "$OUT/mini_std.elf"
 # P27：mini-std string_view / <random> / iterator tag 的目标 ABI 编译验证；
 # 主镜像用的同份源码去掉 main，由 gguf_infer.c 开机调用 selftest
+# P29：未修改上游 llama-sampler.cpp 真正编进目标 ABI 主镜像。
+# -fexceptions/-fno-rtti/-fpermissive 与 P28 语法验证同口径；
+# -ffunction-sections/-fdata-sections + 链接 --gc-sections 丢弃不可达的
+# 后端采样/vocab/grammar 路径，只保留 probe 可达的 CPU 采样链。
+echo "==> compile upstream llama-sampler.cpp for AI OS target ABI"
+g++ -std=c++17 -fexceptions -fno-rtti -fpermissive -nostdinc++ \
+    -I "$ROOT/toolchain/sysroot/include/cxx" "${TARGET_FLAGS[@]}" "${INC[@]}" \
+    -D_GNU_SOURCE -DGGML_CPU_GENERIC -DAI_MINI_STD_NO_THROW \
+    -ffunction-sections -fdata-sections \
+    -c "$ROOT/third_party/llama.cpp/src/llama-sampler.cpp" -o "$TMP/llama-sampler_cpp.o"
+g++ -std=c++17 -fexceptions -fno-rtti -fpermissive -nostdinc++ \
+    -I "$ROOT/toolchain/sysroot/include/cxx" "${TARGET_FLAGS[@]}" "${INC[@]}" \
+    -ffunction-sections -fdata-sections \
+    -c "$ROOT/user/llama_sampler_glue.cpp" -o "$TMP/llama_sampler_glue.o"
+
 echo "==> compile mini-std P28 regex probe for AI OS"
 g++ "${CXXFLAGS[@]}" "${TARGET_FLAGS[@]}" "${INC[@]}" \
     -DAI_MINI_STD_P28_NO_MAIN \
@@ -133,7 +148,7 @@ build "$OUT/shell.elf" gcc -std=gnu11 \
 # ggml 本体量化层（未修改上游源码）交叉编译到同一目标 ABI
 # ggml 本体量化层 + CPU 后端 vec_dot（未修改上游源码）交叉编译到同一目标 ABI；
 # GGML_CPU_GENERIC 令 arch-fallback.h 选中 27 个纯标量 *_generic 实现
-build "$OUT/gguf_infer.elf" gcc -std=gnu11 -D_GNU_SOURCE -DGGML_CPU_GENERIC -DAI_GGML_BASE_PRESENT \
+build "$OUT/gguf_infer.elf" gcc -std=gnu11 -Wl,--gc-sections -D_GNU_SOURCE -DGGML_CPU_GENERIC -DAI_GGML_BASE_PRESENT \
     "$TMP"/ggml-backend.cpp.o "$TMP"/ggml-threading.cpp.o \
     "$TMP"/ggml-cpu_*.o "$TMP/cxxabi.o" "$TMP/gguf.o" \
     "$TMP/llama_hparams.o" "$TMP/llama_hparams_test.o" \
@@ -161,7 +176,9 @@ build "$OUT/gguf_infer.elf" gcc -std=gnu11 -D_GNU_SOURCE -DGGML_CPU_GENERIC -DAI
     "$ROOT/user/thread_probe.c" "$ROOT/user/pagecache_probe.c" \
     "$ROOT/user/simd_variants.c" \
     "$ROOT/user/llama_cli.c" "$TMP/mini_std_p27.o" "$TMP/mini_std_p28.o" \
-    "$ROOT/user/quant_llama.c"
+    "$ROOT/user/quant_llama.c" \
+    "$ROOT/user/upstream_sampler_probe.c" \
+    "$TMP/llama-sampler_cpp.o" "$TMP/llama_sampler_glue.o"
 
 echo "==> verify ELF64 / x86-64 / ET_EXEC / load base / entry / symbols"
 for f in "$OUT/hello.elf" "$OUT/hello_cpp.elf" "$OUT/mini_std.elf" \
@@ -178,6 +195,15 @@ for f in "$OUT/hello.elf" "$OUT/hello_cpp.elf" "$OUT/mini_std.elf" \
     [[ -z "$(nm -u "$f")" ]]               || { echo "undefined symbols: $f"; nm -u "$f"; exit 1; }
     echo "PASS: $(basename "$f")"
 done
+
+# P29：确认未修改上游 llama-sampler.cpp 的真实 API 确实编进开机镜像
+for sym in llama_sampler_chain_init llama_sampler_chain_add \
+           llama_sampler_init_temp llama_sampler_init_top_k \
+           llama_sampler_init_dist llama_sampler_init_greedy \
+           llama_sampler_apply llama_sampler_free ai_upstream_sampler_probe; do
+    grep -q " T $sym" "$TMP/syms" || { echo "P29: upstream sampler symbol missing: $sym"; exit 1; }
+done
+echo "P29: upstream llama-sampler.cpp API symbols present in gguf_infer.elf"
 
 echo "==> cross target declaration (full toolchain build is manual)"
 tools/build-cross.sh --check

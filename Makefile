@@ -39,7 +39,7 @@ USER_CFLAGS   := -O2 -ffreestanding -fno-builtin -fno-pic -fno-pie \
 USER_CXXFLAGS := -std=c++17 -fno-exceptions -fno-rtti -nostdinc++ \
                  -I$(CROSS_SYSROOT)/usr/include/cxx
 
-.PHONY: all clean test-libm test-ggml-scalar test-ggml-upstream inspect cmake-kernel font cross-user test-net test-wifi test-wifi-flow test-fs test-shell test-persist test-proc test-thread test-pagecache test-simd-variants test-llama-cli test-mini-random test-mini-regex test-upstream-sampler-syntax test-usercall test-gguf test-ggml-vecdot test-heap test-quant-infer
+.PHONY: all clean test-libm test-ggml-scalar test-ggml-upstream inspect cmake-kernel font cross-user test-net test-wifi test-wifi-flow test-fs test-shell test-persist test-proc test-thread test-pagecache test-simd-variants test-llama-cli test-mini-random test-mini-regex test-upstream-sampler-syntax test-upstream-sampler test-usercall test-gguf test-ggml-vecdot test-heap test-quant-infer
 
 all: $(BUILD)/ai-os.img
 
@@ -635,6 +635,35 @@ test-thread:
 		-DAI_PROC_HOST_TEST -I include -I kernel tools/test_thread.c \
 		kernel/vm.c kernel/proc.c -o $(BUILD)/test_thread
 	$(BUILD)/test_thread
+
+# P29：未修改上游 llama-sampler.cpp 在 host 上跑真实 API 采样链，
+# 与写死在 user/upstream_sampler_probe.c 的 golden 逐项比对（同源码双 ABI 交叉）
+test-upstream-sampler:
+	$(MAKE) test-ggml-cpu
+	@O=$(BUILD)/ggml_cpu_objs; \
+	g++ -O2 -std=c++17 -fexceptions -fno-rtti -fpermissive -nostdinc++ \
+		$(UPSTREAM_INC) -I third_party/llama.cpp/include -I third_party/llama.cpp/src \
+		-I toolchain/sysroot/include/cxx -I toolchain/sysroot/include \
+		-D_GNU_SOURCE -DGGML_CPU_GENERIC -DAI_MINI_STD_NO_THROW \
+		-ffunction-sections -fdata-sections \
+		-c third_party/llama.cpp/src/llama-sampler.cpp -o $$O/llama_sampler_cpp.o && \
+	g++ -O2 -std=c++17 -fexceptions -fno-rtti -fpermissive -nostdinc++ \
+		$(UPSTREAM_INC) -I third_party/llama.cpp/include -I third_party/llama.cpp/src \
+		-I toolchain/sysroot/include/cxx -I toolchain/sysroot/include \
+		-ffunction-sections -fdata-sections \
+		-c user/llama_sampler_glue.cpp -o $$O/llama_sampler_glue.o && \
+	g++ -O2 -std=c++17 -fno-exceptions -fno-rtti -nostdinc++ \
+		$(UPSTREAM_INC) -I third_party/llama.cpp/include -I third_party/llama.cpp/src \
+		-I toolchain/sysroot/include/cxx -I toolchain/sysroot/include \
+		-c user/llama_arch_compat.cpp -o $$O/llama_arch_compat_cpp.o && \
+	gcc -O2 -std=gnu11 -I include -I user -I third_party/ggml/include -I third_party/llama.cpp/include \
+		-ffunction-sections -fdata-sections \
+		-c user/upstream_sampler_probe.c -o $$O/upstream_sampler_probe.o && \
+	gcc -O2 -c tools/test_upstream_sampler_host.c -o $$O/test_upstream_sampler_host.o && \
+	g++ -O2 -Wl,--gc-sections $$(ls $$O/*.o | grep -v 'test_ggml_cpu_host.c.o' \
+		| grep -v 'tools_test_llama_cli_host.c.o' | grep -v 'user_llama_cli.c.o') \
+		-o $(BUILD)/test_upstream_sampler -lm -lpthread
+	$(BUILD)/test_upstream_sampler
 
 # P28：mini-std <regex> 子集与完整 libstdc++ 的交叉回归
 test-mini-regex:

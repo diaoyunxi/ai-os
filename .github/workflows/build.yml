@@ -49,7 +49,7 @@ jobs:
           echo "::notice::entries: ELF=$(readelf -h build/bootx64.so | grep 'Entry point') PE=$(objdump -f build/BOOTX64.EFI | grep -i 'start address')"
           echo "::notice::PE sections: $(objdump -h build/BOOTX64.EFI | grep -E '^ *[0-9]+ ' | tr '\n' '|')"
           for t in test-net test-wifi test-wifi-flow test-fs test-shell \
-                   test-persist test-proc test-pmm test-vm-fallback test-lfn test-gs test-libm test-ggml-scalar test-ggml-upstream test-ggml-vecdot test-quant-infer test-step-infer test-transformer test-llama test-llama-generic test-bpe test-quant-llama test-ggml-base test-demand-probe test-freestanding-math test-heap test-usercall test-gguf test-efi test-gguf-loader test-vsnprintf test-ggml-cpu test-gguf-upstream test-fat-pread test-upstream-graph test-llama-hparams test-llama-arch test-mini-map test-llama-chat test-chat-bpe-e2e test-thread test-pagecache test-simd-variants test-llama-cli test-mini-random test-mini-regex test-upstream-sampler-syntax; do
+                   test-persist test-proc test-pmm test-vm-fallback test-lfn test-gs test-libm test-ggml-scalar test-ggml-upstream test-ggml-vecdot test-quant-infer test-step-infer test-transformer test-llama test-llama-generic test-bpe test-quant-llama test-ggml-base test-demand-probe test-freestanding-math test-heap test-usercall test-gguf test-efi test-gguf-loader test-vsnprintf test-ggml-cpu test-gguf-upstream test-fat-pread test-upstream-graph test-llama-hparams test-llama-arch test-mini-map test-llama-chat test-chat-bpe-e2e test-thread test-pagecache test-simd-variants test-llama-cli test-mini-random test-mini-regex test-upstream-sampler-syntax test-upstream-sampler; do
             echo "::group::$t"
             if make "$t" > /tmp/mk.log 2>&1; then
               echo "::endgroup::"
@@ -251,7 +251,7 @@ jobs:
            echo "::notice::p22 lines: $(grep -aE 'P22 |threads\+futex|proc: thread|texit\(' build/serial.log build/debugcon.log | tail -60 | tr '\n' '|')"
            echo "::notice::p23 lines: $(grep -aE 'P23 |page cache|writeback|shared write fault' build/serial.log build/debugcon.log | tail -60 | tr '\n' '|')"
            echo "::notice::p24 lines: $(grep -aE 'cpu mt|threadpool|ggml upstream threadpool|texit\(' build/serial.log build/debugcon.log | tail -60 | tr '\n' '|')"
-           echo "::notice::p25 lines: $(grep -aE 'simd variants|CPU_REPACK|repack:|ggml upstream cpu repack|AI OS SIMD|P25 boot|mini std P27|mini std P28|killed by|fault_addr' build/serial.log build/debugcon.log | tail -60 | tr '\n' '|')"
+           echo "::notice::p25 lines: $(grep -aE 'simd variants|CPU_REPACK|repack:|ggml upstream cpu repack|AI OS SIMD|P25 boot|mini std P27|mini std P28|upstream sampler|upstream llama|killed by|fault_addr' build/serial.log build/debugcon.log | tail -60 | tr '\n' '|')"
             echo "::notice::quant lines: $(grep -aE 'quant:|quant logits|AI OS quant token|GGUF_INF|autorun:' build/serial.log | head -60 | tr '\n' '|')"
             if (( QRC != 124 )); then
               echo "::warning::QEMU exited with rc=$QRC before timeout (no-reboot or firmware exit)"
@@ -367,6 +367,15 @@ jobs:
           check "cpu mt: compute status=0 n_threads=3"
           grep -qF "AI OS SIMD variants: PASS" build/smoke.log || \
             { echo "::error::P25 SIMD variants probe did not pass on target"; exit 1; }
+          check "upstream llama-sampler chain: 4 cases (temp -> top_k -> dist/greedy)"
+          check "upstream sampler case 0: temp=0.80 top_k=10 seed=12345 dist -> token=3 (selected=4, size=10)"
+          check "upstream sampler case 1: temp=1.00 top_k=16 seed=999 dist -> token=11 (selected=0, size=16)"
+          check "upstream sampler case 2: temp=0.50 top_k=5 seed=4242 dist -> token=2 (selected=2, size=5)"
+          check "upstream sampler case 3: temp=1.00 top_k=16 seed=0 greedy -> token=11 (selected=0, size=16)"
+          check "upstream llama.cpp sampler: PASS (12 checks, 0 failures)"
+          check "AI OS upstream sampler API: PASS (chain/temp/top_k/dist/greedy, 4 cases)"
+          grep -qF "AI OS upstream sampler API: PASS (chain/temp/top_k/dist/greedy, 4 cases)" build/smoke.log || \
+            { echo "::error::P29 upstream llama-sampler.cpp runtime chain did not pass on target"; exit 1; }
           check "mini std P28 regex target ABI: PASS (8 checks, 0 failures)"
           grep -qF "mini std P28 regex target ABI: PASS (8 checks, 0 failures)" build/smoke.log || \
             { echo "::error::P28 mini-std regex probe did not pass on target"; exit 1; }
