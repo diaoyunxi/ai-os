@@ -1,0 +1,5 @@
+#pragma once
+/* P27：上游 llama-vocab.h 等 #include <string_view>。
+   mini-std 的 string_view 与 basic_string 同居 <string>（共享从 string 构造
+   的视图），此头只做转发，避免两套定义冲突。 */
+#include <string>

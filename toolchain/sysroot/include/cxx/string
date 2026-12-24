@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <utility>
 #include <limits>
+#include <functional>
 namespace std {
 template <class C> class basic_string {
     C *d_ = nullptr; size_t n_ = 0, cap_ = 0;
@@ -75,21 +76,49 @@ inline string to_string(unsigned long v){ return to_string((long long)v); }
 inline string to_string(int v){ return to_string((long long)v); }
 inline string to_string(unsigned v){ return to_string((long long)v); }
 inline string to_string(double v){ return string("0"); }
+/* P27：扩展为上游 llama.cpp 需要的完整非拥有视图语义（仍不持有内存） */
 class string_view {
     const char *p_; size_t n_;
 public:
+    using value_type = char;
+    static const size_t npos = (size_t)-1;
     string_view():p_(nullptr),n_(0){}
     string_view(const char *p):p_(p),n_(p?strlen(p):0){}
     string_view(const char *p,size_t n):p_(p),n_(n){}
     string_view(const string &s):p_(s.data()),n_(s.size()){}
     const char *data() const { return p_; }
     size_t size() const { return n_; }
+    size_t length() const { return n_; }
     bool empty() const { return !n_; }
     char operator[](size_t i) const { return p_[i]; }
+    char front() const { return p_[0]; }
+    char back() const { return p_[n_-1]; }
     const char *begin() const { return p_; }
     const char *end() const { return p_+n_; }
-    string_view substr(size_t p,size_t k=(size_t)-1) const { if(k>n_-p)k=n_-p; return string_view(p_+p,k); }
-    size_t find(char c) const { for(size_t i=0;i<n_;++i)if(p_[i]==c)return i; return (size_t)-1; }
+    void remove_prefix(size_t k){ p_+=k; n_-=k; }
+    void remove_suffix(size_t k){ n_-=k; }
+    string_view substr(size_t p=0,size_t k=(size_t)-1) const {
+        if(p>n_)p=n_; if(k>n_-p)k=n_-p; return string_view(p_+p,k); }
+    size_t find(char c,size_t pos=0) const { for(size_t i=pos;i<n_;++i)if(p_[i]==c)return i; return npos; }
+    size_t find(const char *s,size_t pos,size_t k) const {
+        if(!k)return pos<=n_?pos:npos; if(k>n_||pos>n_-k)return npos;
+        for(size_t i=pos;i+k<=n_;++i)if(!memcmp(p_+i,s,k))return i; return npos; }
+    size_t find(const char *s,size_t pos=0) const { return find(s,pos,s?strlen(s):0); }
+    size_t find(string_view s,size_t pos=0) const { return find(s.data(),pos,s.size()); }
+    int compare(string_view o) const {
+        size_t k=n_<o.n_?n_:o.n_; int r=k?memcmp(p_,o.p_,k):0;
+        return r?r:(n_<o.n_?-1:(n_>o.n_?1:0)); }
 };
 inline bool operator==(string_view a,string_view b){ return a.size()==b.size() && !memcmp(a.data(),b.data(),a.size()); }
+inline bool operator!=(string_view a,string_view b){ return !(a==b); }
+inline bool operator<(string_view a,string_view b){ return a.compare(b)<0; }
+inline bool operator>(string_view a,string_view b){ return a.compare(b)>0; }
+inline bool operator<=(string_view a,string_view b){ return a.compare(b)<=0; }
+inline bool operator>=(string_view a,string_view b){ return a.compare(b)>=0; }
+template <> struct hash<string_view> {
+    size_t operator()(string_view s) const {
+        size_t h=1469598103934665603ull;
+        for(size_t i=0;i<s.size();++i){ h^=(unsigned char)s[i]; h*=1099511628211ull; }
+        return h; }
+};
 }

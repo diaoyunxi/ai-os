@@ -27,10 +27,13 @@ int ai_pagecache_run(const char *path);
 int ai_simd_probe_run(char *report, size_t cap, int force_avx2);
 int ai_cpu_repack_probe_run(void);
 int ai_llama_cli_run(const char *path);
+int mini_std_p27_selftest(void);
 int main(void)
 {
     static char report[8192];
     printf("AI OS P25 boot: main entered\n");
+    /* P27：mini-std string_view / <random> 在目标 ABI 的实机自检 */
+    { int p27 = mini_std_p27_selftest(); if (p27) printf("mini std P27: FAIL (%d)\n", p27); }
     /* P22：真线程 + futex 实机探针（独立，失败不影响后续推理链路） */
     { int tr = ai_thread_run(); (void)tr; }
     /* P23：共享页缓存 + 写回实机探针 */

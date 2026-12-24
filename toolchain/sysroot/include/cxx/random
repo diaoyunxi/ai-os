@@ -1,0 +1,126 @@
+#pragma once
+/* ==========================================================================
+ * P27：mini-std 的 <random> 最小实现，覆盖上游 llama-graph.cpp /
+ * llama-sampler.cpp 用到的类型：
+ *   mt19937 / uniform_real_distribution<T> / discrete_distribution<int> /
+ *   random_device
+ *
+ * mt19937 按标准 MT19937 参数实现（n=624, m=397, a=0x9908B0DF），
+ * 同 seed 的裸输出与 libstdc++ 逐位一致（tools/test_mini_random_host.c
+ * 用完整 libstdc++ 的 golden 交叉验证）。
+ *
+ * random_device 是**如实降级桩**：AI OS 无真随机源，entropy() 返回 0
+ * （上游 get_rng_seed 借此走 chrono 分支），operator() 返回递增计数，
+ * 不伪装成真随机。
+ * ========================================================================== */
+#include <stddef.h>
+#include <stdint.h>
+#include <math.h>
+#include <vector>
+#include <limits>
+namespace std {
+
+class mt19937 {
+    uint32_t s_[624];
+    size_t i_ = 624;
+    void twist() {
+        const uint32_t A = 0x9908b0dfu;
+        for (size_t k = 0; k < 624; ++k) {
+            uint32_t y = (s_[k] & 0x80000000u) | (s_[(k + 1) % 624] & 0x7fffffffu);
+            uint32_t n = s_[(k + 397) % 624] ^ (y >> 1);
+            if (y & 1u) n ^= A;
+            s_[k] = n;
+        }
+        i_ = 0;
+    }
+public:
+    using result_type = uint32_t;
+    static constexpr result_type min() { return 0u; }
+    static constexpr result_type max() { return 0xffffffffu; }
+    explicit mt19937(result_type seed = 5489u) { this->seed(seed); }
+    void seed(result_type v = 5489u) {
+        s_[0] = v;
+        for (uint32_t k = 1; k < 624; ++k)
+            s_[k] = 1812433253u * (s_[k - 1] ^ (s_[k - 1] >> 30)) + k;
+        i_ = 624;
+    }
+    result_type operator()() {
+        if (i_ >= 624) twist();
+        uint32_t y = s_[i_++];
+        y ^= y >> 11;
+        y ^= (y << 7) & 0x9d2c5680u;
+        y ^= (y << 15) & 0xefc60000u;
+        y ^= y >> 18;
+        return y;
+    }
+    void discard(unsigned long long n) { for (; n; --n) (void)operator()(); }
+};
+
+/* generate_canonical 等价：用 rng 的 32 位块拼出 [0,1) 的 double/float 尾数。
+   与 libstdc++ 的 std::uniform_real_distribution 位级一致。 */
+template <class T, class RNG> T ai_generate_canonical(RNG &g) {
+    const int bits = (sizeof(T) == 4) ? 24 : 53;
+    const int chunks = (bits + 31) / 32;
+    double sum = 0.0, base = 1.0;
+    const double div = 4294967296.0;
+    for (int k = 0; k < chunks; ++k) {
+        sum += (double)(g() - g.min()) * base;
+        base *= div;
+    }
+    return (T)(sum / base);
+}
+
+template <class T = double> class uniform_real_distribution {
+    T a_ = T(0), b_ = T(1);
+public:
+    using result_type = T;
+    uniform_real_distribution() = default;
+    uniform_real_distribution(T a, T b) : a_(a), b_(b) {}
+    T a() const { return a_; }
+    T b() const { return b_; }
+    template <class RNG> T operator()(RNG &g) {
+        return a_ + (b_ - a_) * ai_generate_canonical<T, RNG>(g);
+    }
+    result_type min() const { return a_; }
+    result_type max() const { return b_; }
+};
+
+template <class Int = int> class discrete_distribution {
+    std::vector<double> cum_;
+    double total_ = 0.0;
+public:
+    using result_type = Int;
+    discrete_distribution() = default;
+    /* 上游 llama_sample_dist 用迭代器区间构造（first/last 为 probs_iterator） */
+    template <class I> discrete_distribution(I first, I last) {
+        for (I it = first; it != last; ++it) {
+            total_ += (double)*it;
+            cum_.push_back(total_);
+        }
+    }
+    template <class RNG> Int operator()(RNG &g) {
+        if (cum_.empty()) return Int(0);
+        uniform_real_distribution<double> u(0.0, total_);
+        double r = u(g);
+        size_t lo = 0, hi = cum_.size();
+        while (lo < hi) {
+            size_t mid = (lo + hi) / 2;
+            if (r < cum_[mid]) hi = mid; else lo = mid + 1;
+        }
+        return (Int)(lo < cum_.size() ? lo : cum_.size() - 1);
+    }
+    size_t size() const { return cum_.size(); }
+    result_type min() const { return Int(0); }
+    result_type max() const { return (Int)(cum_.empty() ? 0 : cum_.size() - 1); }
+};
+
+class random_device {
+    unsigned c_ = 0;
+public:
+    using result_type = unsigned;
+    static constexpr result_type min() { return 0u; }
+    static constexpr result_type max() { return 0xffffffffu; }
+    double entropy() const { return 0.0; }   /* 如实声明：不是真随机源 */
+    result_type operator()() { return ++c_; }
+};
+}

@@ -39,7 +39,7 @@ USER_CFLAGS   := -O2 -ffreestanding -fno-builtin -fno-pic -fno-pie \
 USER_CXXFLAGS := -std=c++17 -fno-exceptions -fno-rtti -nostdinc++ \
                  -I$(CROSS_SYSROOT)/usr/include/cxx
 
-.PHONY: all clean test-libm test-ggml-scalar test-ggml-upstream inspect cmake-kernel font cross-user test-net test-wifi test-wifi-flow test-fs test-shell test-persist test-proc test-thread test-pagecache test-simd-variants test-llama-cli test-usercall test-gguf test-ggml-vecdot test-heap test-quant-infer
+.PHONY: all clean test-libm test-ggml-scalar test-ggml-upstream inspect cmake-kernel font cross-user test-net test-wifi test-wifi-flow test-fs test-shell test-persist test-proc test-thread test-pagecache test-simd-variants test-llama-cli test-mini-random test-usercall test-gguf test-ggml-vecdot test-heap test-quant-infer
 
 all: $(BUILD)/ai-os.img
 
@@ -635,6 +635,18 @@ test-thread:
 		-DAI_PROC_HOST_TEST -I include -I kernel tools/test_thread.c \
 		kernel/vm.c kernel/proc.c -o $(BUILD)/test_thread
 	$(BUILD)/test_thread
+
+# P27：mini-std 的 string_view / <random> / iterator tag 双标准库交叉回归
+# golden 用完整 libstdc++ 编，host 侧用 -nostdinc++ + mini-std 编
+test-mini-random:
+	mkdir -p $(BUILD)/p27
+	g++ -O2 -std=c++17 -c tools/test_mini_random_golden.cpp \
+		-o $(BUILD)/p27/golden.o
+	g++ -O2 -std=c++17 -fno-exceptions -fno-rtti -nostdinc++ \
+		-I toolchain/sysroot/include/cxx -c tools/test_mini_random_host.cpp \
+		-o $(BUILD)/p27/host.o
+	g++ -O2 $(BUILD)/p27/*.o -o $(BUILD)/p27/test_mini_random
+	$(BUILD)/p27/test_mini_random
 
 # P26：llama-cli 全链路（model/context/graph/sampler）host 回归，
 # 用真实上游 ggml cgraph 执行输出头，期望值来自独立 Python double 参考

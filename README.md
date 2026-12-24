@@ -728,9 +728,34 @@ CI 升为 9 条硬断言；`make test-llama-cli` 是 host 全链路回归（复�
 采样器用确定性 LCG 固定 seed 对齐参考，未接上游 `std::mt19937`。上游 CLI 本体（`tools/cli`）
 的交互式参数解析亦未引入。
 
+**P27：向"上游四层源码本体"推进的第一块地基（mini-std 补齐）**。
+上一阶段说明过，上游 `llama-model.cpp` / `llama-context.cpp` / `llama-graph.cpp` /
+`llama-sampler.cpp` 编不进目标 ABI 卡在标准库与依赖网上。本阶段先补三块 mini-std 缺口，
+并用**双标准库交叉**（完整 libstdc++ 出 golden）验证位级一致：
+
+| 补齐项 | 内容 |
+|---|---|
+| `<string_view>` | 把 `string` 头里原有的极简 `string_view` 扩成完整非拥有视图：`npos`、`length`、`front/back`、`remove_prefix/suffix`、`substr(pos,len)`、`find(char/string/string_view, pos)`、`compare`、六个比较运算符、`hash<string_view>` 特化；新增 `<string_view>` 头转发到 `<string>` 避免重复定义 |
+| `<random>` | 标准 MT19937（n=624,m=397,a=0x9908B0DF）、`generate_canonical` 等价的 `uniform_real_distribution<T>`、迭代器区间构造的 `discrete_distribution<int>`（对齐上游 `llama_sample_dist` 的 `probs_iterator`）、`random_device` 降级桩 |
+| `<iterator>` | 补 `input_iterator_tag` 等 5 个 tag；补 `<functional>` 到 `string` 头以承载 hash 特化 |
+
+`make test-mini-random` 为 **14 项 host 回归，0 失败**：5 个 seed × 64 个 `mt19937` 裸输出、
+32 个 `uniform_real_distribution<double>`（max_err=0）、24 个 `discrete_distribution<int>`
+逐位/逐项对齐完整 libstdc++ golden；`random_device::entropy()` 如实返回 0（触发上游
+`get_rng_seed` 的 chrono 分支），`operator()` 返回递增计数，**不伪装真随机源**。
+`user/mini_std_p27.cpp` 同时编成独立 `mini_std_p27.elf`（目标 ABI ELF 检查）并以去掉 `main`
+的同份源码链进 `gguf_infer.elf` 开机自检：`mini std P27 target ABI: PASS (7 checks, 0 failures)`，
+CI 升为硬断言。
+
+**缺口收敛实测**（`-fsyntax-only` + mini-std，上游 commit `d525f61e` 原文）：
+`llama-sampler.cpp` 从 `string_view: No such file or directory` 收敛到 `<regex>`
+（`llama-grammar.h` 依赖）；`llama-graph.cpp` / `llama-model.cpp` 卡 `llama-batch.h`、
+`llama-context.cpp` 卡 `llama-cparams.h`——都已不再是标准库缺口，而是尚未 vendored 的
+本地头与 `<regex>` 正则引擎。**上游四层源码仍未编进开机镜像**，未改变 P26 的边界。
+
 **仍未完成**：`llama.cpp` 上游四层源码本体（`llama-model.cpp` / `llama-context.cpp` /
 `llama-graph.cpp` / `llama-sampler.cpp`）与 `tools/cli` 交互式 CLI 的目标 ABI 接入
-（P26 已实现职责对齐的 `llama-cli` 全链路配套实现）；上游 SIMD 变体单元的完整编译期接入
+（P26 已实现职责对齐的 `llama-cli` 全链路配套实现）；上游 mini-std 的 `<regex>` 正则引擎与 30+ 个未 vendored 本地头（P27 已补 string_view/random/iterator tag 并实测缺口收敛）；上游 SIMD 变体单元的完整编译期接入
 （P25 已实现运行期分发）、可选 CPU_REPACK 后端的实机接入（源码与探针已就绪，实机 #PF 待定位）；主流架构（Llama/Qwen 等）的
 完整算子族与更多量化类型（当前 Q4_0 与 Q6_K/Q8_K 点积路径）、页缓存的
 LRU 淘汰/回收与 writable 文件扩容（P23 已实现共享页缓存与写回）、
