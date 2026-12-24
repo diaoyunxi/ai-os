@@ -697,9 +697,12 @@ CI 硬断言（**309 检查**）。宿主回归只跑渲染段，编码/解码�
 **口径与边界**：实机 qemu64 无 AVX2，分发如实选中 SSE2；AVX2 变体是自建的配套实现，不是把上游 `vec.cpp` 原样编成 `-mavx2` 变体单元。开机打印
 `AI OS SIMD variants: PASS (2 variants, selected=sse2, 64 values)`，CI 升为硬断言。
 P25 首版把 `repack.cpp` 编进 `gguf_infer.elf` 后，实机 `proc: spawn pid=3` 之后无任何
-用户态输出、两次 #PF、QEMU 超时（rc=124），`ci_fault_symbol.py` 把故障点定位到
-`ggml_hash_find_or_insert` 的 `GGML_ABORT("fatal error")` 分支附近。为不阻塞主线，
-先做二分摘除：保留 SIMD 变体全部成果，repack 源码与探针留待下一阶段定位后再接。
+用户态输出、两次 #PF、QEMU 超时（rc=124）；摘除该链接后同一套 CI 恢复全绿，
+故确认挂死与 `repack.cpp` 编入开机镜像相关，真实根因（映像尺寸/加载期布局）仍待查。
+`ci_fault_symbol.py` 当时给出的 `ggml_hash_find_or_insert` 是**误映射**：全绿日志显示
+`rip=0x40010A / fault_addr=0x100000` 来自 pid=2 故意触发的用户态越界隔离测试
+（`exit(142)`），并非 repack 路径。为不阻塞主线，先做二分摘除：保留 SIMD 变体
+全部成果，repack 源码与探针留待下一阶段定位后再接。
 
 **仍未完成**：`llama.cpp` 上层（模型加载与 `llama-cli` 全链路，含 `llama-model` /
 `llama-context` / `llama-graph` / `llama-sampler`）；上游 SIMD 变体单元的完整编译期接入
