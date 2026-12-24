@@ -684,23 +684,26 @@ CI 硬断言（**309 检查**）。宿主回归只跑渲染段，编码/解码�
 `make test-ggml-cpu` 增加 threadpool 路径（8 项检查 + 24 值比对），`make test-thread` 扩到 31 项（含入口栈对齐断言）。实机由 `ci-cross-check.sh` 编进 `gguf_infer.elf`，开机打印
 `AI OS ggml-cpu threadpool: PASS (3 threads, 7 nodes, 24 values)`，CI 升为硬断言。
 
-**P25：SIMD 变体 + 可选 CPU_REPACK 后端**。目标 ABI 一直锁 `-march=x86-64` 基线（QEMU qemu64 不支持 BMI2/VEX），上游 ggml-cpu 的 SIMD 路径却是编译期宏选择。本阶段把「多版本函数 + 运行期分发」补进来，并把此前 vendored 却未编进目标的上游 repack 后端接上：
+**P25：SIMD 变体 + 运行期分发**。目标 ABI 一直锁 `-march=x86-64` 基线（QEMU qemu64 不支持 BMI2/VEX），上游 ggml-cpu 的 SIMD 路径却是编译期宏选择。本阶段把「多版本函数 + 运行期分发」补进来：
 
 | 层 | 实现 |
 |---|---|
 | SIMD 变体 | `user/simd_variants.c`（**配套实现，不是上游源码**）：标量 / SSE2 / `__attribute__((target("avx2")))` 三个 f32 点积变体，语义与上游 Q8_0 vec_dot 一致（`sum(qs1*qs2)*d1*d2`） |
 | 运行期分发 | `ai_simd_available()` 用 CPUID leaf1/leaf7 + XCR0 检测 OSXSAVE/AVX/AVX2，`ai_simd_selected()` 选中 AVX2 或回退 SSE2；默认路径永远基线安全，只有显式强制才执行 VEX 变体 |
 | ISA 检查 | `tools/test_isa_baseline.py` 新增 `--allow-variants`：按 objdump 函数符号标签只放行 `ai_dot_avx2_impl` 函数体，其余代码仍严格拒绝 VEX/BMI；并要求至少一个产物确实含变体符号，避免静默放过 |
-| CPU_REPACK | 未修改的上游 `ggml-cpu/repack.cpp`（5277 行）编进 `gguf_infer.elf`；`user/repack_probe.cpp` 调真正的 `ggml_backend_cpu_repack_buffer_type()`，验证 `CPU_REPACK` 名字、对齐、`alloc_buffer`、`init_tensor` |
+| CPU_REPACK（暂缓） | 未修改上游 `ggml-cpu/repack.cpp`（5277 行）与 `user/repack_probe.cpp` 均已写好、目标 ABI 单单元编译验证通过；**实机首跑在开机阶段触发 #PF 挂死，已从 `gguf_infer.elf` 链接中摘除**，不编进开机镜像，探针调用由 `AI_P25_REPACK` 宏收起 |
 | 数值验证 | `tools/make_simd_variants_ref.py` 独立 Python double 参考（不编译 C 代码），3 个变体逐值比对；`make test-simd-variants` host 回归 8 项，强制跑 AVX2 变体 |
 
-**口径与边界**：实机 qemu64 无 AVX2，分发如实选中 SSE2 并打印 `traits=none (baseline CPU)`——**没有伪造「repack 计算已执行」**；上游 `ggml_repack_get_optimal_repack_type()` 在基线 CPU 上找不到 NEON/AVX2/AVX512/SVE traits，只完成后端注册。AVX2 变体是自建的配套实现，不是把上游 `vec.cpp` 原样编成 `-mavx2` 变体单元；上游 repack 后端的量化 kernel 变体选择仍依赖编译期宏。开机打印
-`AI OS SIMD variants: PASS (2 variants, selected=sse2, 64 values)` 与
-`AI OS CPU_REPACK backend: PASS (upstream repack.cpp, baseline no-variant fallback)`，CI 升为硬断言。
+**口径与边界**：实机 qemu64 无 AVX2，分发如实选中 SSE2；AVX2 变体是自建的配套实现，不是把上游 `vec.cpp` 原样编成 `-mavx2` 变体单元。开机打印
+`AI OS SIMD variants: PASS (2 variants, selected=sse2, 64 values)`，CI 升为硬断言。
+P25 首版把 `repack.cpp` 编进 `gguf_infer.elf` 后，实机 `proc: spawn pid=3` 之后无任何
+用户态输出、两次 #PF、QEMU 超时（rc=124），`ci_fault_symbol.py` 把故障点定位到
+`ggml_hash_find_or_insert` 的 `GGML_ABORT("fatal error")` 分支附近。为不阻塞主线，
+先做二分摘除：保留 SIMD 变体全部成果，repack 源码与探针留待下一阶段定位后再接。
 
 **仍未完成**：`llama.cpp` 上层（模型加载与 `llama-cli` 全链路，含 `llama-model` /
 `llama-context` / `llama-graph` / `llama-sampler`）；上游 SIMD 变体单元的完整编译期接入
-（P25 已实现运行期分发与可选 CPU_REPACK 后端）；主流架构（Llama/Qwen 等）的
+（P25 已实现运行期分发）、可选 CPU_REPACK 后端的实机接入（源码与探针已就绪，实机 #PF 待定位）；主流架构（Llama/Qwen 等）的
 完整算子族与更多量化类型（当前 Q4_0 与 Q6_K/Q8_K 点积路径）、页缓存的
 LRU 淘汰/回收与 writable 文件扩容（P23 已实现共享页缓存与写回）、
 完整正则预分词器（当前为 GPT-2 类别简化版）、meta 后端、
