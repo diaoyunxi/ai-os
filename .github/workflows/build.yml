@@ -49,7 +49,7 @@ jobs:
           echo "::notice::entries: ELF=$(readelf -h build/bootx64.so | grep 'Entry point') PE=$(objdump -f build/BOOTX64.EFI | grep -i 'start address')"
           echo "::notice::PE sections: $(objdump -h build/BOOTX64.EFI | grep -E '^ *[0-9]+ ' | tr '\n' '|')"
           for t in test-net test-wifi test-wifi-flow test-fs test-shell \
-                   test-persist test-proc test-pmm test-vm-fallback test-lfn test-gs test-libm test-ggml-scalar test-ggml-upstream test-ggml-vecdot test-quant-infer test-step-infer test-transformer test-llama test-llama-generic test-bpe test-quant-llama test-ggml-base test-demand-probe test-freestanding-math test-heap test-usercall test-gguf test-efi test-gguf-loader test-vsnprintf test-ggml-cpu test-gguf-upstream test-fat-pread test-upstream-graph test-llama-hparams test-llama-arch test-mini-map test-llama-chat test-chat-bpe-e2e test-thread test-pagecache; do
+                   test-persist test-proc test-pmm test-vm-fallback test-lfn test-gs test-libm test-ggml-scalar test-ggml-upstream test-ggml-vecdot test-quant-infer test-step-infer test-transformer test-llama test-llama-generic test-bpe test-quant-llama test-ggml-base test-demand-probe test-freestanding-math test-heap test-usercall test-gguf test-efi test-gguf-loader test-vsnprintf test-ggml-cpu test-gguf-upstream test-fat-pread test-upstream-graph test-llama-hparams test-llama-arch test-mini-map test-llama-chat test-chat-bpe-e2e test-thread test-pagecache test-simd-variants; do
             echo "::group::$t"
             if make "$t" > /tmp/mk.log 2>&1; then
               echo "::endgroup::"
@@ -69,7 +69,7 @@ jobs:
             tail -20 /tmp/cross.log | while IFS= read -r l; do echo "::error::cross: $l"; done
             exit 1
           fi
-          if ! python3 tools/test_isa_baseline.py --allow-sse build/user/*.elf > /tmp/isa.log 2>&1; then
+          if ! python3 tools/test_isa_baseline.py --allow-sse --allow-variants build/user/*.elf > /tmp/isa.log 2>&1; then
             echo "::error::test_isa_baseline.py failed"
             tail -20 /tmp/isa.log | while IFS= read -r l; do echo "::error::isa: $l"; done
             exit 1
@@ -251,6 +251,7 @@ jobs:
            echo "::notice::p22 lines: $(grep -aE 'P22 |threads\+futex|proc: thread|texit\(' build/serial.log build/debugcon.log | tail -60 | tr '\n' '|')"
            echo "::notice::p23 lines: $(grep -aE 'P23 |page cache|writeback|shared write fault' build/serial.log build/debugcon.log | tail -60 | tr '\n' '|')"
            echo "::notice::p24 lines: $(grep -aE 'cpu mt|threadpool|ggml upstream threadpool|texit\(' build/serial.log build/debugcon.log | tail -60 | tr '\n' '|')"
+           echo "::notice::p25 lines: $(grep -aE 'simd variants|CPU_REPACK|repack:|ggml upstream cpu repack|AI OS SIMD' build/serial.log build/debugcon.log | tail -60 | tr '\n' '|')"
             echo "::notice::quant lines: $(grep -aE 'quant:|quant logits|AI OS quant token|GGUF_INF|autorun:' build/serial.log | head -60 | tr '\n' '|')"
             if (( QRC != 124 )); then
               echo "::warning::QEMU exited with rc=$QRC before timeout (no-reboot or firmware exit)"
@@ -353,6 +354,14 @@ jobs:
             { echo "::error::P24 upstream ggml-cpu threadpool did not pass on target"; exit 1; }
           check "AI OS ggml-cpu threadpool: PASS (3 threads, 7 nodes, 24 values)"
           check "cpu mt: compute status=0 n_threads=3"
+          grep -qF "AI OS SIMD variants: PASS" build/smoke.log || \
+            { echo "::error::P25 SIMD variants probe did not pass on target"; exit 1; }
+          grep -qF "AI OS CPU_REPACK backend: PASS" build/smoke.log || \
+            { echo "::error::P25 upstream CPU_REPACK backend did not pass on target"; exit 1; }
+          check "AI OS SIMD variants: PASS"
+          check "ggml upstream simd variants: PASS"
+          check "repack: name=CPU_REPACK align="
+          check "ggml upstream cpu repack: PASS (8 checks, 0 failures)"
           check "chat bpe case1: encode 161 tokens, decode 182 chars"
           check "llama.cpp upstream chat: PASS (226 checks, 0 failures)"
           grep -qF "llama.cpp upstream chat: PASS (226 checks, 0 failures)" build/smoke.log || \

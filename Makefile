@@ -39,7 +39,7 @@ USER_CFLAGS   := -O2 -ffreestanding -fno-builtin -fno-pic -fno-pie \
 USER_CXXFLAGS := -std=c++17 -fno-exceptions -fno-rtti -nostdinc++ \
                  -I$(CROSS_SYSROOT)/usr/include/cxx
 
-.PHONY: all clean test-libm test-ggml-scalar test-ggml-upstream inspect cmake-kernel font cross-user test-net test-wifi test-wifi-flow test-fs test-shell test-persist test-proc test-thread test-pagecache test-usercall test-gguf test-ggml-vecdot test-heap test-quant-infer
+.PHONY: all clean test-libm test-ggml-scalar test-ggml-upstream inspect cmake-kernel font cross-user test-net test-wifi test-wifi-flow test-fs test-shell test-persist test-proc test-thread test-pagecache test-simd-variants test-usercall test-gguf test-ggml-vecdot test-heap test-quant-infer
 
 all: $(BUILD)/ai-os.img
 
@@ -111,7 +111,7 @@ test-efi: $(BUILD)/BOOTX64.EFI
 	$(PYTHON) tools/test_syscall_abi.py $(BUILD)/AIKERNEL.ELF
 	$(PYTHON) tools/test_isa_baseline.py $(BUILD)/BOOTX64.EFI $(BUILD)/AIKERNEL.ELF
 	@if ls $(BUILD)/user/*.elf >/dev/null 2>&1; then \
-		$(PYTHON) tools/test_isa_baseline.py --allow-sse $(BUILD)/user/*.elf; \
+		$(PYTHON) tools/test_isa_baseline.py --allow-sse --allow-variants $(BUILD)/user/*.elf; \
 	fi
 	$(PYTHON) tools/test_efi_loader.py $(BUILD)/BOOTX64.EFI
 
@@ -635,6 +635,15 @@ test-thread:
 		-DAI_PROC_HOST_TEST -I include -I kernel tools/test_thread.c \
 		kernel/vm.c kernel/proc.c -o $(BUILD)/test_thread
 	$(BUILD)/test_thread
+
+# P25：SIMD 变体（scalar/SSE2/AVX2）与运行期 CPUID+XCR0 分发 host 回归
+test-simd-variants:
+	$(PYTHON) tools/make_simd_variants_ref.py
+	$(CC) -O2 -std=gnu11 -I include -I user \
+		tools/test_simd_variants.c user/simd_variants.c -lm \
+		-o $(BUILD)/test_simd_variants
+	$(BUILD)/test_simd_variants
+	$(GIT) diff --exit-code -- user/simd_variants_ref.h
 
 # P23：共享页缓存 + 写回 host 回归（真实 usercall.c + FS 驱动 + 回环镜像）
 test-pagecache:

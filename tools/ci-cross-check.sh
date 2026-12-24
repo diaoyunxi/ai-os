@@ -56,6 +56,7 @@ for f in ggml-backend.cpp ggml-threading.cpp \
          ggml-cpu/ggml-cpu.cpp ggml-cpu/ops.cpp ggml-cpu/traits.cpp \
          ggml-cpu/binary-ops.cpp ggml-cpu/unary-ops.cpp ggml-cpu/vec.cpp \
          ggml-cpu/hbm.cpp ggml-cpu/amx/amx.cpp ggml-cpu/amx/mmq.cpp \
+         ggml-cpu/repack.cpp \
          ggml-cpu/tiled/tiled.cpp ggml-cpu/tiled/tiled-kernel.cpp; do
     g++ "${CXXFLAGS[@]}" "${TARGET_FLAGS[@]}" "${INC[@]}" \
         -D_GNU_SOURCE -DAI_GGML_BASE_PRESENT -DGGML_CPU_GENERIC \
@@ -69,6 +70,11 @@ echo "==> compile upstream gguf.cpp loader for AI OS"
 g++ "${CXXFLAGS[@]}" "${TARGET_FLAGS[@]}" "${INC[@]}" -fexceptions \
     -D_GNU_SOURCE -DAI_GGML_BASE_PRESENT -DGGML_CPU_GENERIC \
     -c "$ROOT/third_party/ggml/src/gguf.cpp" -o "$TMP/gguf.o"
+
+# P25：可选 CPU_REPACK 后端实机探针（调用未修改上游 repack.cpp 的 C++ 入口）
+g++ "${CXXFLAGS[@]}" "${TARGET_FLAGS[@]}" "${INC[@]}" \
+    -D_GNU_SOURCE -DAI_GGML_BASE_PRESENT -DGGML_CPU_GENERIC \
+    -c "$ROOT/user/repack_probe.cpp" -o "$TMP/repack_probe.o"
 
 # P18：llama.cpp 上层的 llama-hparams.cpp（同 commit 对齐，未修改）。
 # llama-hparams.h 的 static_assert(is_trivially_copyable) 在其 <algorithm>
@@ -122,7 +128,7 @@ build "$OUT/shell.elf" gcc -std=gnu11 \
 # GGML_CPU_GENERIC 令 arch-fallback.h 选中 27 个纯标量 *_generic 实现
 build "$OUT/gguf_infer.elf" gcc -std=gnu11 -D_GNU_SOURCE -DGGML_CPU_GENERIC -DAI_GGML_BASE_PRESENT \
     "$TMP"/ggml-backend.cpp.o "$TMP"/ggml-threading.cpp.o \
-    "$TMP"/ggml-cpu_*.o "$TMP/cxxabi.o" "$TMP/gguf.o" \
+    "$TMP"/ggml-cpu_*.o "$TMP/cxxabi.o" "$TMP/gguf.o" "$TMP/repack_probe.o" \
     "$TMP/llama_hparams.o" "$TMP/llama_hparams_test.o" \
     "$TMP/llama-arch_cpp.o" "$TMP/llama_arch_compat_cpp.o" \
     "$TMP/llama_arch_test_cpp.o" \
@@ -146,6 +152,7 @@ build "$OUT/gguf_infer.elf" gcc -std=gnu11 -D_GNU_SOURCE -DGGML_CPU_GENERIC -DAI
     "$ROOT/user/gguf_loader.c" "$ROOT/user/llama_generic.c" \
     "$ROOT/user/bpe_tokenizer.c" \
     "$ROOT/user/thread_probe.c" "$ROOT/user/pagecache_probe.c" \
+    "$ROOT/user/simd_variants.c" \
     "$ROOT/user/quant_llama.c"
 
 echo "==> verify ELF64 / x86-64 / ET_EXEC / load base / entry / symbols"

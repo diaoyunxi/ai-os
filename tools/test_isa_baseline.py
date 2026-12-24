@@ -14,13 +14,25 @@ DENY = re.compile(
     r'\b(shlx|shrx|sarx|bextr|andn|blsi|blsmsk|blsr|bzhi|tzcnt|lzcnt|'
     r'popcnt|rorx|mulx|pdep|pext|adcx|adox|v[a-z0-9]+)\b', re.I)
 DENY_SSE = re.compile(r'\b[a-z]*[ps][sd]*\s+[^#]*%[xy]mm[0-9]\b', re.I)
+# P25：多版本函数族里只有 __attribute__((target("avx2"))) 标注的变体函数
+# 允许出现 VEX/EVEX 指令。放行范围严格按 objdump 的函数符号标签界定，且
+# 必须真的存在该符号（见下），否则 --allow-variants 会直接失败，避免静默放过。
+VARIANT_SYM = re.compile(r'^ai_dot_avx2_impl(\.|$|<)')
+FUNC_LABEL = re.compile(r'^\s*[0-9a-f]+\s+<([^>]+)>:')
 
 
-def check(path, allow_sse=False):
+def check(path, allow_sse=False, allow_variants=False):
     out = subprocess.run(['objdump', '-d', path], capture_output=True,
                          text=True, check=True).stdout
     bad = []
+    cur_sym = ''
     for line in out.splitlines():
+        lab = FUNC_LABEL.match(line)
+        if lab:
+            cur_sym = lab.group(1)
+            continue
+        if allow_variants and VARIANT_SYM.match(cur_sym):
+            continue
         m = re.match(r'^\s*[0-9a-f]+:\s+(?:[0-9a-f]{2}\s+)+\s*(.*)$', line)
         if not m:
             continue
@@ -31,7 +43,14 @@ def check(path, allow_sse=False):
                                   re.search(r'%[xy]mm[0-9]', insn))):
             bad.append(line.strip())
     # 额外扫描裸字节：C4/C5 开头的 VEX 前缀（基线代码不应出现）
+    cur_sym = ''
     for line in out.splitlines():
+        lab = FUNC_LABEL.match(line)
+        if lab:
+            cur_sym = lab.group(1)
+            continue
+        if allow_variants and VARIANT_SYM.match(cur_sym):
+            continue
         m = re.match(r'^\s*[0-9a-f]+:\s+((?:[0-9a-f]{2}\s+)+)(.*)$', line)
         if not m:
             continue
@@ -51,10 +70,18 @@ def check(path, allow_sse=False):
 
 def main(paths):
     allow_sse = '--allow-sse' in paths
-    paths = [p for p in paths if p != '--allow-sse']
+    allow_variants = '--allow-variants' in paths
+    paths = [p for p in paths if p not in ('--allow-sse', '--allow-variants')]
     total = 0
+    variant_files = 0
     for p in paths:
-        bad = check(p, allow_sse)
+        bad = check(p, allow_sse, allow_variants)
+        if allow_variants:
+            out = subprocess.run(['objdump', '-d', p], capture_output=True,
+                                 text=True, check=True).stdout
+            if any(VARIANT_SYM.match(m.group(1)) for m in
+                   (FUNC_LABEL.match(l) for l in out.splitlines()) if m):
+                variant_files += 1
         if bad:
             print('::error::ISA baseline offenders in %s: %s' %
                   (p, ' | '.join(bad[:12])))
@@ -65,6 +92,9 @@ def main(paths):
         print('ISA baseline OK: %s (%d disasm lines)' % (p, n))
         total += 1
     print('ISA baseline: %d/%d artifacts use only baseline x86-64' % (total, total))
+    if allow_variants:
+        assert variant_files > 0, '--allow-variants: no SIMD variant symbol found in any artifact'
+        print('ISA baseline: SIMD variant symbols found in %d artifact(s)' % variant_files)
     return 0
 
 

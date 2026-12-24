@@ -24,6 +24,8 @@ int ai_llama_chat_run(char *report, size_t cap);
 int ai_chat_bpe_e2e_run(char *report, size_t cap);
 int ai_thread_run(void);
 int ai_pagecache_run(const char *path);
+int ai_simd_probe_run(char *report, size_t cap, int force_avx2);
+int ai_cpu_repack_probe_run(void);
 int main(void)
 {
     static char report[8192];
@@ -89,6 +91,12 @@ int main(void)
     int mtrc = ai_ggml_cpu_threadpool_run(mtrep, sizeof(mtrep));
     printf("%s", mtrep);
     if (mtrc) printf("AI OS ggml-cpu threadpool: FAIL (%d)\n", mtrc);
+    /* P25：SIMD 变体 + 运行期分发；可选 CPU_REPACK 后端 */
+    static char simdrep[4096];
+    int simdrc = ai_simd_probe_run(simdrep, sizeof(simdrep), 0);
+    printf("%s", simdrep);
+    if (simdrc) printf("AI OS SIMD variants: FAIL (%d)\n", simdrc);
+    { int rprc = ai_cpu_repack_probe_run(); (void)rprc; }
     /* P3：ggml 风格标量算子自测（同一份源码在宿主与 ring3 都跑） */
     static char oprep[2048];
     int nops = ai_ggml_scalar_selftest(oprep, sizeof(oprep));
