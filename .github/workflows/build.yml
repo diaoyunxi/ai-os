@@ -49,7 +49,7 @@ jobs:
           echo "::notice::entries: ELF=$(readelf -h build/bootx64.so | grep 'Entry point') PE=$(objdump -f build/BOOTX64.EFI | grep -i 'start address')"
           echo "::notice::PE sections: $(objdump -h build/BOOTX64.EFI | grep -E '^ *[0-9]+ ' | tr '\n' '|')"
           for t in test-net test-wifi test-wifi-flow test-fs test-shell \
-                   test-persist test-proc test-pmm test-vm-fallback test-lfn test-gs test-libm test-ggml-scalar test-ggml-upstream test-ggml-vecdot test-quant-infer test-step-infer test-transformer test-llama test-llama-generic test-bpe test-quant-llama test-ggml-base test-demand-probe test-freestanding-math test-heap test-usercall test-gguf test-efi test-gguf-loader test-vsnprintf test-ggml-cpu test-gguf-upstream test-fat-pread test-upstream-graph test-llama-hparams test-llama-arch test-mini-map test-llama-chat test-chat-bpe-e2e test-thread test-pagecache test-simd-variants; do
+                   test-persist test-proc test-pmm test-vm-fallback test-lfn test-gs test-libm test-ggml-scalar test-ggml-upstream test-ggml-vecdot test-quant-infer test-step-infer test-transformer test-llama test-llama-generic test-bpe test-quant-llama test-ggml-base test-demand-probe test-freestanding-math test-heap test-usercall test-gguf test-efi test-gguf-loader test-vsnprintf test-ggml-cpu test-gguf-upstream test-fat-pread test-upstream-graph test-llama-hparams test-llama-arch test-mini-map test-llama-chat test-chat-bpe-e2e test-thread test-pagecache test-simd-variants test-llama-cli; do
             echo "::group::$t"
             if make "$t" > /tmp/mk.log 2>&1; then
               echo "::endgroup::"
@@ -300,6 +300,17 @@ jobs:
           check "AI OS transformer: attention + KV cache PASS (6 tokens)"
           check "AI OS transformer tokens: 9 -> 4 -> 12 -> 6 -> 14 -> 1"
           check "tf step 5: in=14 -> 1 (kv_len=6"
+          check "llama-cli model: GGUF ver=3 dim=64 heads=4 vocab=16 tensors=8 n_ctx=6"
+          check "llama-cli sampler chain: PASS (temp+softmax+top_p+dist, 3/3)"
+          check "llama-cli logits vs independent Python ref: PASS (96/96)"
+          grep -qF "llama-cli logits vs independent Python ref: PASS (96/96)" build/smoke.log || \
+            { echo "::error::P26 llama-cli graph logits did not match reference"; exit 1; }
+          check "llama-cli sequence: 9 -> 4 -> 12 -> 6 -> 14 -> 1"
+          check "llama-cli step 5: in=14 -> 1 (kv_len=6, graph_nodes=3)"
+          check "llama.cpp upstream cli chain: PASS (11 checks, 0 failures)"
+          check "AI OS llama-cli: PASS (model->context->graph->sampler, 6 tokens, EOS stop)"
+          grep -qF "AI OS llama-cli: PASS (model->context->graph->sampler, 6 tokens, EOS stop)" build/smoke.log || \
+            { echo "::error::P26 llama-cli full chain did not pass on target"; exit 1; }
           check "llama logits vs independent Python ref: PASS (80/80)"
           grep -qF "llama logits vs independent Python ref: PASS (80/80)" build/smoke.log || \
             { echo "::error::2-layer RoPE + SwiGLU logits did not match reference"; exit 1; }

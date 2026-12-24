@@ -704,8 +704,33 @@ P25 首版把 `repack.cpp` 编进 `gguf_infer.elf` 后，实机 `proc: spawn pid
 （`exit(142)`），并非 repack 路径。为不阻塞主线，先做二分摘除：保留 SIMD 变体
 全部成果，repack 源码与探针留待下一阶段定位后再接。
 
-**仍未完成**：`llama.cpp` 上层（模型加载与 `llama-cli` 全链路，含 `llama-model` /
-`llama-context` / `llama-graph` / `llama-sampler`）；上游 SIMD 变体单元的完整编译期接入
+**P26：llama-cli 全链路（llama-model / llama-context / llama-graph / llama-sampler）**。
+`user/llama_cli.c`（**配套实现，不是上游源码**）按 llama.cpp 的四层职责划分把主线串起来，
+复用同一份 `TINY_TF.GGUF`（由 `tools/make_tf_gguf.py` 生成，期望值来自独立 Python double 参考）：
+
+| 层 | 实现 |
+|---|---|
+| llama_model | 从 GGUF 加载元信息、tokenizer 数组与 8 个 F32 权重张量（含 KV/张量名解析） |
+| llama_context | 持有 KV cache（6×64）与 n_past，单步 decode 做 attention + KV append |
+| llama_graph | 每步用**上游 ggml 真实算子**建 cgraph 执行输出头：`rms_norm → mul(out_norm) → mul_mat(output.weight)`，走 `ggml_graph_plan / ggml_graph_compute`，3 节点 |
+| llama_sampler | 链 `temp → softmax → top_p → dist`，语义逐项对齐未修改上游 `llama-sampler.cpp` 的 `temp_impl / softmax_impl / top_k_impl / llama_sample_dist` |
+| llama-cli | prompt 编码 → decode 循环（EOS stop）→ detokenize 输出串 |
+
+实机开机打印 `AI OS llama-cli: PASS (model->context->graph->sampler, 6 tokens, EOS stop)`，
+token 序列 `9 -> 4 -> 12 -> 6 -> 14 -> 1`、96/96 logits 对独立 Python 参考、采样链 3/3，
+CI 升为 9 条硬断言；`make test-llama-cli` 是 host 全链路回归（复用真实上游 ggml-cpu 计算图，
+11 checks 0 failures）。
+
+**边界**：四层是**按 llama.cpp 职责划分的配套实现**，不是把上游 `llama-model.cpp` /
+`llama-context.cpp` / `llama-graph.cpp` / `llama-sampler.cpp` 原文编进目标 ABI——这些上游单元
+仍依赖完整 hosted libc、异常、`<random>`/`<string_view>` 与 mmap/logging 绑定，本阶段未 vendored。
+`llama_graph` 只把输出头交给上游 ggml cgraph 执行，attention/KV cache 仍在配套实现里；
+采样器用确定性 LCG 固定 seed 对齐参考，未接上游 `std::mt19937`。上游 CLI 本体（`tools/cli`）
+的交互式参数解析亦未引入。
+
+**仍未完成**：`llama.cpp` 上游四层源码本体（`llama-model.cpp` / `llama-context.cpp` /
+`llama-graph.cpp` / `llama-sampler.cpp`）与 `tools/cli` 交互式 CLI 的目标 ABI 接入
+（P26 已实现职责对齐的 `llama-cli` 全链路配套实现）；上游 SIMD 变体单元的完整编译期接入
 （P25 已实现运行期分发）、可选 CPU_REPACK 后端的实机接入（源码与探针已就绪，实机 #PF 待定位）；主流架构（Llama/Qwen 等）的
 完整算子族与更多量化类型（当前 Q4_0 与 Q6_K/Q8_K 点积路径）、页缓存的
 LRU 淘汰/回收与 writable 文件扩容（P23 已实现共享页缓存与写回）、

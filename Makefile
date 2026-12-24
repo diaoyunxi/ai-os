@@ -39,7 +39,7 @@ USER_CFLAGS   := -O2 -ffreestanding -fno-builtin -fno-pic -fno-pie \
 USER_CXXFLAGS := -std=c++17 -fno-exceptions -fno-rtti -nostdinc++ \
                  -I$(CROSS_SYSROOT)/usr/include/cxx
 
-.PHONY: all clean test-libm test-ggml-scalar test-ggml-upstream inspect cmake-kernel font cross-user test-net test-wifi test-wifi-flow test-fs test-shell test-persist test-proc test-thread test-pagecache test-simd-variants test-usercall test-gguf test-ggml-vecdot test-heap test-quant-infer
+.PHONY: all clean test-libm test-ggml-scalar test-ggml-upstream inspect cmake-kernel font cross-user test-net test-wifi test-wifi-flow test-fs test-shell test-persist test-proc test-thread test-pagecache test-simd-variants test-llama-cli test-usercall test-gguf test-ggml-vecdot test-heap test-quant-infer
 
 all: $(BUILD)/ai-os.img
 
@@ -635,6 +635,21 @@ test-thread:
 		-DAI_PROC_HOST_TEST -I include -I kernel tools/test_thread.c \
 		kernel/vm.c kernel/proc.c -o $(BUILD)/test_thread
 	$(BUILD)/test_thread
+
+# P26：llama-cli 全链路（model/context/graph/sampler）host 回归，
+# 用真实上游 ggml cgraph 执行输出头，期望值来自独立 Python double 参考
+test-llama-cli:
+	$(PYTHON) tools/make_tf_gguf.py > /dev/null
+	$(MAKE) test-ggml-cpu
+	$(CC) -O2 -std=gnu11 $(UPSTREAM_INC) -D_GNU_SOURCE -DGGML_CPU_GENERIC \
+		-DAI_GGML_BASE_PRESENT -c user/llama_cli.c \
+		-o $(BUILD)/ggml_cpu_objs/user_llama_cli.c.o
+	$(CC) -O2 -std=gnu11 -c tools/test_llama_cli_host.c \
+		-o $(BUILD)/ggml_cpu_objs/tools_test_llama_cli_host.c.o
+	g++ -O2 $$(ls $(BUILD)/ggml_cpu_objs/*.o | grep -v 'test_ggml_cpu_host.c.o') \
+		-o $(BUILD)/test_llama_cli -lm -lpthread
+	$(BUILD)/test_llama_cli $(BUILD)/tiny_tf.gguf
+	$(GIT) diff --exit-code -- user/tf_ref.h
 
 # P25：SIMD 变体（scalar/SSE2/AVX2）与运行期 CPUID+XCR0 分发 host 回归
 test-simd-variants:

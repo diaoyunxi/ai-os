@@ -26,6 +26,7 @@ int ai_thread_run(void);
 int ai_pagecache_run(const char *path);
 int ai_simd_probe_run(char *report, size_t cap, int force_avx2);
 int ai_cpu_repack_probe_run(void);
+int ai_llama_cli_run(const char *path);
 int main(void)
 {
     static char report[8192];
@@ -139,6 +140,13 @@ int main(void)
         int tt = ai_transformer_run(tpaths[i], report, sizeof(report));
         printf("%s", report);
         if (tt >= 0) break;
+    }
+    /* P26：llama-cli 全链路（model/context/graph/sampler），复用 TINY_TF.GGUF */
+    {
+        static const char *cpaths[] = { "1:/TINY_TF.GGUF", "0:/TINY_TF.GGUF",
+                                        "2:/TINY_TF.GGUF", 0 };
+        for (int i = 0; cpaths[i]; ++i)
+            if (ai_llama_cli_run(cpaths[i]) == 0) break;
     }
     /* P9：2 层 Llama 风格 Transformer（RoPE + 多层 KV cache + SwiGLU） */
     static const char *lpaths[] = { "1:/TINY_LL.GGUF", "0:/TINY_LL.GGUF",
